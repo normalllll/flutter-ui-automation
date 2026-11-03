@@ -22,6 +22,7 @@
 #include <thread>
 #include <vector>
 #include "capture_environment.h"
+#include "capture_launch.h"
 
 using namespace winrt;
 using namespace winrt::Windows::Graphics::Capture;
@@ -320,9 +321,12 @@ int wmain(int argc, wchar_t** argv) {
   try {
     init_apartment(apartment_type::multi_threaded);
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    if (argc >= 2 && std::wstring(argv[1]) == L"--launch") return launch::RunLaunch(argc, argv);
     if (argc == 2 && std::wstring(argv[1]) == L"--help") {
       std::cout << "window_capture --hwnd DECIMAL [--backend printwindow|wgc] [--png FILE | --stream --seconds N --fps N] [--probe TOKEN X Y WIDTH HEIGHT] [--diagnostic-png FILE]\n"
-        "Captures one HWND. Stream: BGRA on stdout; JSON metadata on stderr. Use --environment for read-only status without capture.\n";
+        "Captures one HWND. Stream: BGRA on stdout; JSON metadata on stderr. Use --environment for read-only status without capture.\n"
+        "window_capture --launch EXE [--window-timeout-seconds N] [-- ARGS]\n"
+        "Starts EXE behind other windows without activating it. The app inherits stdout/stderr; one JSON result line follows on stdout.\n";
       return 0;
     }
     HWND hwnd = nullptr;

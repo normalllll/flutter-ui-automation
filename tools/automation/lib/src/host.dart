@@ -67,6 +67,48 @@ class Host {
     Duration timeout = const Duration(seconds: 30),
     Cancellation? cancellation,
     bool check = true,
+  }) => _run(
+    executable,
+    arguments,
+    directory: directory,
+    timeout: timeout,
+    cancellation: cancellation,
+    check: check,
+    tree: false,
+  );
+
+  /// As [run] with `check: false`, for a build: an interrupted one also ends the
+  /// processes it started, which may otherwise keep writing its output.
+  Future<HostResult> runBuild(
+    String executable,
+    List<String> arguments, {
+    Duration timeout = const Duration(minutes: 10),
+    Cancellation? cancellation,
+  }) => _run(
+    executable,
+    arguments,
+    timeout: timeout,
+    cancellation: cancellation,
+    check: false,
+    tree: true,
+  );
+
+  /// Windows only. It walks down from this process, so it reaches nothing that
+  /// the build did not start; a Unix build's children are not reached this way.
+  Future<void> _terminateTree(Process process) async {
+    if (Platform.isWindows) {
+      await Process.run('taskkill', ['/PID', '${process.pid}', '/T', '/F']);
+    }
+  }
+
+  Future<HostResult> _run(
+    String executable,
+    List<String> arguments, {
+    String? directory,
+    required Duration timeout,
+    Cancellation? cancellation,
+    required bool check,
+    required bool tree,
   }) async {
     cancellation?.check();
     final process = await start(executable, arguments, directory: directory);
@@ -109,6 +151,7 @@ class Host {
       }
       return result;
     } finally {
+      if (tree && _children.contains(process)) await _terminateTree(process);
       await Future.wait([outputStream.cancel(), errorStream.cancel()]);
       if (_children.contains(process)) {
         await terminate(process);
@@ -192,38 +235,6 @@ class Toolchain {
     throw AutomationError('missing_prerequisite', '$name is missing', {
       'environmentVariable': variable,
     });
-  }
-
-  String get helper {
-    final explicit = environment['WINDOW_CAPTURE'];
-    final candidates = [
-      ?explicit,
-      p.join(
-        root,
-        'tools',
-        'window_capture',
-        'build',
-        'Release',
-        'window_capture.exe',
-      ),
-      p.join(
-        fixture,
-        'build',
-        'windows',
-        'x64',
-        'runner',
-        'Debug',
-        'window_capture.exe',
-      ),
-      p.join(root, 'bin', 'window_capture.exe'),
-    ];
-    for (final candidate in candidates) {
-      if (File(candidate).existsSync()) return File(candidate).absolute.path;
-    }
-    throw const AutomationError(
-      'missing_prerequisite',
-      'Build the Windows capture helper or set WINDOW_CAPTURE',
-    );
   }
 
   String _findFlutter() {

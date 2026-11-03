@@ -2,6 +2,17 @@
 
 ## 0.2.0 — unreleased
 
+- Add `automation_session` action `launch` (Windows): it starts the Debug build of
+  the explicitly named workspace project, places it behind the user's windows through
+  a new `window_capture --launch`, reports `foregroundTaken`, tries to give the
+  foreground back to the user's window if the app takes it (not yet shown on a real
+  desktop), and owns that instance. A
+  `flutter attach` controller gives the session hot reload and restart.
+- Compile native tools instead of bypassing them. A capture or launch builds a
+  helper that is missing or older than its sources; a failed build raises
+  `native_tool_build_failed`. A missing `WINDOW_CAPTURE` now raises
+  `missing_prerequisite` instead of falling through to another helper, and a report
+  naming a backend other than the requested one fails that capture.
 - Rewrite the README as an introduction with an architecture diagram, add a
   Simplified Chinese README, and move the step-by-step walkthrough to
   `docs/quickstart.md`.

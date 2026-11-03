@@ -9,10 +9,12 @@ import 'foreground.dart';
 import 'gateway.dart';
 import 'host.dart';
 import 'media.dart';
+import 'native_tools.dart';
 import 'pixels.dart';
 import 'protocol.dart';
 import 'sessions.dart';
 import 'windows.dart';
+import 'windows_launch.dart';
 import 'unix_target.dart';
 
 part 'verification.dart';
@@ -62,11 +64,12 @@ final toolDefinitions = <Json>[
   ),
   definition(
     'automation_session',
-    'Persistent Flutter sessions. Start only the verified nonactivating fixture; attach to other apps. Android needs explicit USB device. Attach never owns the app. Hot reload/restart keeps the native app process.',
+    'Persistent Flutter sessions. Start only the verified nonactivating fixture; attach to other apps. The one exception is launch (Windows): it starts the Debug build of the workspace app named by an explicit absolute project, behind the user\'s windows without taking the foreground, and owns that one instance. Agents start the workspace app this way, not with flutter run or the exe. Launch never builds, and never looks anywhere but that project\'s own build output. Android needs explicit USB device. Attach never owns the app. Hot reload/restart keeps the native app process.',
     {
       'action': string([
         'start',
         'attach',
+        'launch',
         'list',
         'state',
         'stop',
@@ -82,6 +85,8 @@ final toolDefinitions = <Json>[
       'package': string(),
       'hooks': string(['fixture']),
       'vmUri': string(),
+      'buildMode': string(['debug', 'profile']),
+      'args': {'type': 'array', 'items': string()},
       'placement': string(['auto', 'primary', 'secondary']),
       'renderer': string(['default', 'skia', 'software']),
       'job': boolean(),
@@ -342,7 +347,8 @@ class AutomationRuntime {
             'automation_verify',
             'automation_verify_cold',
           ].contains(name) ||
-          name == 'automation_session' && args['action'] == 'start',
+          name == 'automation_session' &&
+              (args['action'] == 'start' || args['action'] == 'launch'),
     );
     if (asynchronous) {
       final id = 'job-${++_sequence}-${DateTime.now().microsecondsSinceEpoch}';
@@ -466,6 +472,16 @@ class AutomationRuntime {
               attach: args['action'] == 'attach',
             )).toJson(),
           );
+        case 'launch':
+          final launched = await sessions.open(
+            {...args, 'platform': args.text('platform', fallback: 'windows')},
+            cancellation,
+            launch: true,
+          );
+          return toolResult({
+            ...launchSummary(launched.launch!),
+            ...launched.toJson(),
+          });
         case 'list':
           return toolResult({
             'sessions': sessions.active.values.map((s) => s.toJson()).toList(),
@@ -488,7 +504,11 @@ class AutomationRuntime {
             await sessions.recover(id, stopOwned: args.flag('stopOwned')),
           );
         case 'state':
-          return toolResult(await sessions.get(id).state());
+          final session = sessions.get(id);
+          return toolResult({
+            ...await session.state(),
+            'launch': ?session.launch,
+          });
         case 'hotReload':
         case 'hotRestart':
           if (_recordActive(id) && args['action'] == 'hotRestart') {
@@ -1029,11 +1049,10 @@ class AutomationRuntime {
       }
     }
     if (Platform.isWindows) {
-      try {
-        found['windowCapture'] = tools.helper;
-      } catch (e) {
-        found['windowCapture'] = '$e';
-      }
+      // Reports the state only. The first capture or launch builds what is due.
+      final status = tools.helperStatus;
+      found['windowCapture'] = status.path;
+      found['windowCaptureState'] = status.state;
     }
     final desktop = <String, Object?>{};
     if (Platform.isLinux || Platform.isMacOS) {
@@ -1043,11 +1062,14 @@ class AutomationRuntime {
         Platform.isLinux ? TargetPlatform.linux : TargetPlatform.macos,
       );
       try {
-        found['nativeCapture'] = target.captureHelper;
-        if (Platform.isMacOS) {
+        // Reports the state only. The first capture builds what is due.
+        final status = nativeToolStatus(target.captureTool());
+        found['nativeCapture'] = status.path;
+        found['nativeCaptureState'] = status.state;
+        if (Platform.isMacOS && status.usable) {
           desktop.addAll(
             decodeObject(
-              (await host.run(target.captureHelper, [
+              (await host.run(status.path!, [
                 '--preflight',
               ], cancellation: cancellation)).text,
             ),

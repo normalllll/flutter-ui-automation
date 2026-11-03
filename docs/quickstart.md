@@ -67,6 +67,19 @@ forward to look at it. Foreground/focus changes and activation counts stay as
 observations; background-only checks become `not_assessed` when interrupted.
 The automation never raises the window or pushes it back behind others.
 
+To run your own Windows app instead of the fixture, build its Debug test entrypoint
+and start it with `launch`, naming your project:
+
+```json
+{"action":"launch","sessionId":"app","project":"ABSOLUTE_PROJECT_PATH"}
+```
+
+Pass `entrypoint` if the build used another file. Hot reload and restart work on this
+session. It needs no runner changes. Its window is placed behind yours, and the result's
+`foregroundTaken` reports whether the app took the foreground anyway. A runner that shows `SW_SHOWMAXIMIZED` or calls
+`SetForegroundWindow` itself is not fully covered, and a taskbar button still
+appears; see [launch without activation](../references/foreground.md#launch-without-activation).
+
 ## Android
 
 Use an explicitly authorized device ID from `automation_environment`:

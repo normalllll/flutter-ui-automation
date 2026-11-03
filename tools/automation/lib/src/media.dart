@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:path/path.dart' as p;
 
 import 'host.dart';
+import 'native_tools.dart';
 import 'pixels.dart';
 import 'protocol.dart';
 import 'sessions.dart';
@@ -342,7 +343,8 @@ class Media {
     final native = (await session.state()).child('native');
     final capture = WindowsCapture(host, tools);
     capture.api.requireWindow(native.integer('hwnd'), native.integer('pid'));
-    final recorder = await host.start(tools.helper, [
+    final helper = await tools.helper(host, cancellation: cancellation);
+    final recorder = await host.start(helper, [
       '--hwnd',
       '${native.integer('hwnd')}',
       '--backend',
@@ -386,6 +388,7 @@ class Media {
       final metadata = await cancellation.wait(
         ready.future.timeout(const Duration(seconds: 16)),
       );
+      requireBackend(metadata, backend);
       final stem = p.withoutExtension(path);
       encoder = await host.start(tools.program('ffmpeg', variable: 'FFMPEG'), [
         '-v',

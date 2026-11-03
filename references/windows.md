@@ -9,9 +9,14 @@ the Python tool is available separately for independent HWND/PID capture.
 - Prefer an existing Dart/Flutter MCP connection exposing widget inspection and
   Flutter Driver commands. Otherwise use a local Driver client over the app's VM
   service. Never default to Computer Use, global input, or foreground activation.
-- A missing Driver extension or capture backend is a missing prerequisite. Explain
-  it and prepare the appropriate test integration when authorized. Do not silently
-  fall back to desktop input or pretend static inspection is a runtime test.
+- A missing Driver extension is a missing prerequisite. Explain it and prepare the
+  appropriate test integration when authorized. A capture backend that is not
+  compiled gets compiled by the tool; a failed build is `native_tool_build_failed`.
+  Do not silently fall back to desktop input, another backend or a hand-made
+  capture, or pretend static inspection is a runtime test.
+- Start the workspace app with `automation_session` action `launch`. Do not run
+  `flutter run` or the executable yourself; that is how windows reach the
+  foreground. See [launching the workspace app](#launching-the-workspace-app).
 - Preserve the user's execution permissions for dependency installation, builds,
   launches and capture. Authorization to verify one app does not cover others.
 - Keep automation extensions and lifecycle simulation in a test entrypoint.
@@ -81,6 +86,26 @@ the Python tool is available separately for independent HWND/PID capture.
 6. Restore temporary test modes and close only sessions started for the task,
    unless the user requested that they remain available. Retain artifacts and
    state evidence; distinguish failed attempts from the final passing run.
+
+## Launching the workspace app
+
+`launch` starts the Debug build of the project you name, places its window behind
+the user's windows and never asks for the foreground. Its result reports whether
+the app took it anyway. It needs no runner changes; the app's Dart side still needs the
+[test hooks](mcp.md#integrating-an-app). Limits and the mechanism are in
+[launch without activation](foreground.md#launch-without-activation).
+
+```json
+{"action":"launch","sessionId":"app","project":"ABSOLUTE_WORKSPACE_PROJECT"}
+```
+
+Build first with `automation_build` and the same `project`, using the test
+entrypoint. `launch` does not build.
+
+Pass the same `entrypoint` to both when it is not the default. Hot reload and hot
+restart work on a launched session through a `flutter attach` controller, which
+starts nothing and does not bring the window forward. Runner or plugin changes still
+need a rebuild and a new `launch`.
 
 ## Background foreground simulation
 

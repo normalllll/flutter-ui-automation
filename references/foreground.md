@@ -56,6 +56,49 @@ and view-focus event, including `resumed`/`focused` after user inspection. State
 snapshots expose `rawViewFocus` for the current view. The current fixture always exposes this field; a never-focused view may have
 no raw event, in which case restoration uses the platform initial unfocused state.
 
+## Launch without activation
+
+`automation_session` action `launch` starts a workspace app whose runner is not
+written for this. `window_capture --launch` acts only from outside the process:
+
+1. `LockSetForegroundWindow`, re-asserted every 100 ms through the launch, because a
+   user action cancels it without notice; `lockReacquired` counts those. A refused
+   re-assert can mean the lock stands or the rights are gone, so `lockTaken` then
+   reads `unverified`. The lock ends with the launcher, so a crash cannot leave it
+   held.
+2. `CreateProcess` suspended with `SW_SHOWMINNOACTIVE`, which replaces the first
+   `SW_SHOWNORMAL` of a stock runner, then an out-of-context `SetWinEventHook`
+   filtered to that process, then resume.
+3. When the window shows (a bounded poll backs up a missed event): `HWND_BOTTOM`
+   with `SWP_NOACTIVATE`, restore with `SW_SHOWNOACTIVATE` if minimized, and
+   `HWND_BOTTOM` again, all asynchronous so a hung app cannot block the launcher. A stock runner shows its window after the first frame.
+4. Release the lock after a short settle, bounded by the window timeout.
+5. If the app becomes foreground during the launch, try to give it back with
+   `SetForegroundWindow` on the user's last window outside the app. That call never
+   targets the app. A foreground app is not placed behind others, since keystrokes
+   would go to a hidden window. Whether the launcher has the rights for this has not
+   been shown on a real desktop; `foregroundRestoreFailed` reports a failure. It is
+   skipped when the user caused the change (`foregroundUserCause`): within about
+   300 ms, a mouse press on the app's window or the taskbar, or Alt. The user may
+   bring a window forward.
+
+It never calls `SystemParametersInfo`, injects nothing and changes no system
+setting. The result reports `lockTaken`, `lockEverHeld`, `foregroundTaken`,
+`foregroundRestored`, `foregroundRestoreFailed`, `foregroundUserCaused`,
+`userInputDuringLaunch`, `userInputBeforeForegroundMs`, `aboveForegroundAtPlacement`,
+`belowForeground`, `visibleWindowsAbove` and `windowFoundMs`; the session keeps them
+as observations, under the policy above. The input fields separate a click from a
+tool defect.
+
+What it cannot do from outside the process:
+
+- The launch flag does not override a runner that calls `SW_SHOWMAXIMIZED`. That
+  window is above the foreground when it shows, then is placed behind others, so it
+  can be on top briefly (`aboveForegroundAtPlacement`).
+- An app that calls `SetForegroundWindow` after the launcher has exited, or that
+  shows new windows later, is not covered.
+- A taskbar button still appears.
+
 ## What this establishes
 
 The verification counter advances only if `WidgetsBinding.lifecycleState` is

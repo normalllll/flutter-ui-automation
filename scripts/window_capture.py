@@ -11,10 +11,14 @@ import queue
 import subprocess
 import sys
 import threading
+import time
 
 CREATE_NO_WINDOW = 0x08000000
 ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_HELPER = ROOT / "examples/capture_lab/build/windows/x64/runner/Debug/window_capture.exe"
+HELPER_SOURCES = ROOT / "tools/window_capture"
+# No build writes here directly, so an interrupted link cannot pass for a finished one.
+PUBLISHED_HELPER = HELPER_SOURCES / "build/published/window_capture.exe"
+HELPER_CANDIDATES = (PUBLISHED_HELPER, ROOT / "bin/window_capture.exe")
 
 
 def program(name):
@@ -55,6 +59,118 @@ class CaptureError(RuntimeError):
         super().__init__(message + detail)
 
 
+def newest_source():
+    times = [item.stat().st_mtime for item in HELPER_SOURCES.iterdir() if item.is_file()] if HELPER_SOURCES.is_dir() else []
+    return max(times, default=None)
+
+
+def ensure_helper(explicit=None):
+    """A helper built from the current sources, or an error; never anything else."""
+    explicit = explicit or os.environ.get('WINDOW_CAPTURE')
+    if explicit:
+        path = Path(explicit)
+        if not path.is_file():
+            raise CaptureError(f'The selected window_capture helper is missing: {path}',
+                               {'error': 'missing_prerequisite', 'path': str(path)})
+        return path
+    newest = newest_source()
+    for candidate in HELPER_CANDIDATES:
+        if candidate.is_file() and (newest is None or candidate.stat().st_mtime >= newest):
+            return candidate
+    if newest is None:
+        raise CaptureError('window_capture is missing and its sources are not in this checkout; set WINDOW_CAPTURE',
+                           {'error': 'missing_prerequisite', 'sources': str(HELPER_SOURCES)})
+    return build_helper(newest)
+
+
+def find_cmake():
+    found = os.environ.get('CMAKE') or shutil.which('cmake')
+    if found:
+        return found
+    vswhere = Path(os.environ.get('ProgramFiles(x86)', r'C:\Program Files (x86)')) / 'Microsoft Visual Studio/Installer/vswhere.exe'
+    if vswhere.is_file():
+        result = subprocess.run([str(vswhere), '-latest', '-products', '*', '-find',
+                                 r'Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe'],
+                                capture_output=True, text=True, timeout=30, creationflags=CREATE_NO_WINDOW)
+        lines = result.stdout.split()
+        if result.returncode == 0 and result.stdout.strip():
+            return result.stdout.strip().splitlines()[0].strip() if lines else None
+    return None
+
+
+def build_helper(newest):
+    """Same staged build and lock as the resident service's ensure step."""
+    import msvcrt
+    build = HELPER_SOURCES / 'build'
+    build.mkdir(parents=True, exist_ok=True)
+    log = build / 'window_capture-build.log'
+    with (build / 'window_capture-build.lock').open('a') as lock:
+        deadline = time.monotonic() + 900
+        while True:  # The OS releases this lock with the process.
+            try:
+                lock.seek(0)
+                msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+                break
+            except OSError:
+                if time.monotonic() > deadline:
+                    raise CaptureError('Another window_capture build did not finish',
+                                       {'error': 'native_tool_build_failed', 'log': str(log)})
+                time.sleep(0.25)
+        try:
+            for candidate in HELPER_CANDIDATES:
+                if candidate.is_file() and candidate.stat().st_mtime >= newest:
+                    return candidate
+            return run_helper_build(build, log)
+        finally:
+            lock.seek(0)
+            msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
+
+
+def run_helper_build(build, log):
+    def failed(message, output):
+        log.write_text(output, encoding='utf-8')
+        return CaptureError(message, {'error': 'native_tool_build_failed', 'log': str(log)})
+    cmake = find_cmake()
+    if not cmake:
+        raise failed('window_capture must be compiled, but CMake was not found on PATH or in Visual Studio', 'CMake not found\n')
+    staging = build / 'staging'
+    output = ''
+    for arguments in (['-S', str(HELPER_SOURCES), '-B', str(staging), '-A', 'x64'],
+                      ['--build', str(staging), '--config', 'Release', '--clean-first', '--', '-nr:false']):
+        try:
+            result = subprocess.run([cmake, *arguments], capture_output=True, text=True, errors='replace',
+                                    timeout=600, creationflags=CREATE_NO_WINDOW)
+        except (OSError, subprocess.SubprocessError) as error:
+            raise failed(f'window_capture could not be built: {error}', output + str(error)) from error
+        output += f'> cmake {" ".join(arguments)}\n{result.stdout}\n{result.stderr}\n'
+        if result.returncode:
+            raise failed('window_capture build failed; inspect its log', output)
+    staged = staging / 'Release/window_capture.exe'
+    if not staged.is_file() or staged.stat().st_size == 0:
+        raise failed('window_capture build wrote no executable', output)
+    # An up-to-date check can miss a changed source; an old output is not a build.
+    if staged.stat().st_mtime < newest_source():
+        raise failed('window_capture build left an executable older than its sources', output)
+    # A running executable can be renamed aside but not replaced.
+    PUBLISHED_HELPER.parent.mkdir(parents=True, exist_ok=True)
+    unique = f'{os.getpid()}.{time.time_ns()}'
+    partial = PUBLISHED_HELPER.with_name(f'{PUBLISHED_HELPER.name}.partial-{unique}')
+    try:
+        shutil.copy2(staged, partial)
+        if PUBLISHED_HELPER.exists():
+            PUBLISHED_HELPER.replace(PUBLISHED_HELPER.with_name(f'{PUBLISHED_HELPER.name}.retired-{unique}'))
+        partial.replace(PUBLISHED_HELPER)
+    finally:
+        partial.unlink(missing_ok=True)
+    for retired in PUBLISHED_HELPER.parent.glob(f'{PUBLISHED_HELPER.name}.retired-*'):
+        try:
+            retired.unlink()
+        except OSError:
+            pass  # Still running; a later publish removes it.
+    log.write_text(output, encoding='utf-8')
+    return PUBLISHED_HELPER
+
+
 def parse_probe(values=None, json_path=None):
     """Build a probe from physical client pixels or an app hook's JSON response."""
     if values and json_path:
@@ -78,8 +194,16 @@ def remove_stale(*paths):
         Path(stale).unlink(missing_ok=True)
 
 
-def capture_png(path, *, hwnd, process_id, helper=DEFAULT_HELPER, backend="printwindow", probe=None):
+def require_backend(metadata, requested):
+    """A report names the backend that produced it, which must be the requested one."""
+    if not isinstance(metadata, dict) or metadata.get('backend') != requested:
+        raise CaptureError(f'Helper reported another backend for a {requested} request', {'metadata': metadata})
+
+
+def capture_png(path, *, hwnd, process_id, helper=None, backend="printwindow", probe=None):
     validate_target(hwnd, process_id)
+    if helper is None:
+        helper = ensure_helper()
     path = Path(path).resolve()
     path.parent.mkdir(parents=True, exist_ok=True)
     diagnostic = path.with_name(path.stem + '.failed-native.png')
@@ -102,6 +226,7 @@ def capture_png(path, *, hwnd, process_id, helper=DEFAULT_HELPER, backend="print
             metadata = json.loads(result.stdout)
         except json.JSONDecodeError as error:
             raise RuntimeError(f"Invalid capture metadata: stdout={result.stdout!r}, stderr={result.stderr!r}") from error
+        require_backend(metadata, backend)
         partial.replace(path)
     finally:
         partial.unlink(missing_ok=True)
@@ -151,6 +276,8 @@ class Recording:
                 raise CaptureError(self.ready.get('message', 'Native capture did not start'), self.ready)
             if not isinstance(self.ready, dict) or not self.ready.get("ready"):
                 raise ValueError("Missing ready flag")
+            if self.ready.get("backend") != self.backend:
+                raise ValueError("Helper reported another backend")
         except (ValueError, json.JSONDecodeError):
             self.capture.kill()
             self.capture.wait()
@@ -204,7 +331,8 @@ def main():
     parser.add_argument("--hwnd", type=int, required=True)
     parser.add_argument("--pid", type=int, required=True)
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--helper", type=Path, default=DEFAULT_HELPER)
+    parser.add_argument("--helper", type=Path,
+        help="helper to use as given; by default a helper built from the current sources, compiled when due")
     parser.add_argument("--seconds", type=int, default=8)
     parser.add_argument("--fps", type=int, default=12)
     parser.add_argument("--backend", choices=["printwindow", "wgc"], default="printwindow")
@@ -224,12 +352,13 @@ def main():
               "Inspect it before accepting it (presentationVerified=false).", file=sys.stderr)
     path = args.output.resolve()
     path.parent.mkdir(parents=True, exist_ok=True)
+    helper = ensure_helper(args.helper)
     if args.action == "screenshot":
-        result = capture_png(path, hwnd=args.hwnd, process_id=args.pid, helper=args.helper,
+        result = capture_png(path, hwnd=args.hwnd, process_id=args.pid, helper=helper,
                              backend=args.backend, probe=probe)
     else:
         recording = Recording(path, hwnd=args.hwnd, process_id=args.pid,
-            helper=args.helper, seconds=args.seconds, fps=args.fps, backend=args.backend, probe=probe)
+            helper=helper, seconds=args.seconds, fps=args.fps, backend=args.backend, probe=probe)
         recording.start()
         result = recording.finish()
     print(json.dumps(result, indent=2))

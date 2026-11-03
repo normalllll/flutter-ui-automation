@@ -16,6 +16,28 @@ requires no Python. Keep the app session alive while editing source; use hot
 reload/restart and continue with affected checks. Native/SDK changes still need
 rebuilds. Do not launch a new controller or app for each screenshot.
 
+## Hard rules
+
+- **Native tools are compiled, never bypassed.** If WGC or another native tool is
+  not compiled, it gets compiled, and the tool does not switch approach silently.
+  A failed build ends that capture with `native_tool_build_failed`; no other
+  backend or channel stands in. Do not write a hand-made capture in place of the
+  tool, and check the tool's own lookup paths before calling a native tool missing.
+- **Verify the app in the user's agent workspace.** Do not go looking for other
+  apps on the machine to test with. If the workspace has no Flutter app, report
+  that. The fixture exists only for this tool's own validation.
+- **On Windows, `automation_session` action `launch` is the only way to start the
+  workspace app.** Do not run `flutter run` or the executable yourself; that is how
+  windows reach the foreground. No check or trial launch comes first. Hot reload
+  and restart work on a launched session.
+- **A window reaching the foreground is a bug report, not an experiment.** If the
+  user reports one, or a launch returns `foregroundTaken: true`, tell the user and
+  report a bug in this tool with the launch result (`lockTaken`, `foregroundTaken`,
+  `foregroundRestored`, `userInputDuringLaunch`, `userInputBeforeForegroundMs`,
+  `belowForeground`, `windowFoundMs`) and the app runner's show call. Do not create
+  test projects, try other launch methods or keep relaunching to investigate.
+  `foregroundTaken` stays an observation and does not fail captures.
+
 ## Select the platform
 
 - **Windows:** read [references/windows.md](references/windows.md), then
@@ -42,8 +64,8 @@ Resolve paths from this skill directory. The working fixture stays under
 
 1. Identify project, target platform, device/app instance and requested checks.
    Reuse existing Dart/Flutter MCP or Driver integration. A missing test extension
-   or capture backend is a prerequisite failure. Never substitute global desktop
-   input or silently switch devices. Preserve the user's build/launch/capture
+   is a prerequisite failure; a native capture backend that is not compiled gets
+   compiled. Never substitute global desktop input or silently switch devices. Preserve the user's build/launch/capture
    permissions; installing a skill does not authorize a GUI run.
 2. Inspect the actual widget/render tree. Use observed keys, text or semantic
    labels, and invoke Flutter's pointer/text-handling path rather than changing

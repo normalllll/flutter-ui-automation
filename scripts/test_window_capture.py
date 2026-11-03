@@ -7,8 +7,9 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 from pathlib import Path
 
+import window_capture
 from window_capture import (Recording, validate_target, capture_png, CaptureError,
-                            parse_probe, probe_arguments)
+                            ensure_helper, parse_probe, probe_arguments)
 
 
 class WindowCaptureTests(unittest.TestCase):
@@ -68,7 +69,7 @@ class WindowCaptureTests(unittest.TestCase):
                         run.return_value.returncode = 1
                         run.return_value.stderr = json.dumps(details)
                         with self.assertRaises(CaptureError) as raised:
-                            capture_png(output, hwnd=1, process_id=2, probe=probe)
+                            capture_png(output, hwnd=1, process_id=2, helper=Path('unused.exe'), probe=probe)
                         self.assertEqual(raised.exception.diagnostics, details)
                         self.assertFalse(output.exists())
                         args = run.call_args.args[0]
@@ -106,7 +107,7 @@ class WindowCaptureTests(unittest.TestCase):
                     run.return_value.returncode = 1
                     run.return_value.stderr = 'PrintWindow failed'
                     with self.assertRaises(CaptureError):
-                        capture_png(output, hwnd=1, process_id=2)
+                        capture_png(output, hwnd=1, process_id=2, helper=Path('unused.exe'))
             self.assertFalse(output.exists())
             self.assertFalse(diagnostic.exists())
             self.assertEqual(list(Path(directory).iterdir()), [])
@@ -116,10 +117,10 @@ class WindowCaptureTests(unittest.TestCase):
             output = Path(directory)/'window.png'
             def helper(args, **_):
                 Path(args[args.index('--png') + 1]).write_bytes(b'new frame')
-                return SimpleNamespace(returncode=0, stdout='{"width": 1}', stderr='')
+                return SimpleNamespace(returncode=0, stdout='{"width": 1, "backend": "printwindow"}', stderr='')
             with patch('window_capture.validate_target'):
                 with patch('window_capture.subprocess.run', side_effect=helper) as run:
-                    result = capture_png(output, hwnd=1, process_id=2)
+                    result = capture_png(output, hwnd=1, process_id=2, helper=Path('unused.exe'))
             self.assertNotEqual(run.call_args.args[0][run.call_args.args[0].index('--png') + 1], str(output))
             self.assertEqual(output.read_bytes(), b'new frame')
             self.assertFalse(result['presentationVerified'])
@@ -156,8 +157,98 @@ class WindowCaptureTests(unittest.TestCase):
                     run.return_value.returncode = 1
                     run.return_value.stderr = 'WGC error: target unavailable'
                     with self.assertRaisesRegex(CaptureError, 'target unavailable') as raised:
-                        capture_png(Path(directory)/'window.png', hwnd=1, process_id=2)
+                        capture_png(Path(directory)/'window.png', hwnd=1, process_id=2, helper=Path('unused.exe'))
                     self.assertEqual(raised.exception.diagnostics, {})
+
+    def test_a_report_must_name_its_backend(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory)/'window.png'
+            def helper(args, **_):
+                Path(args[args.index('--png') + 1]).write_bytes(b'frame')
+                return SimpleNamespace(returncode=0, stdout='{"width": 1}', stderr='')
+            with patch('window_capture.validate_target'):
+                with patch('window_capture.subprocess.run', side_effect=helper):
+                    with self.assertRaises(CaptureError):
+                        capture_png(output, hwnd=1, process_id=2, helper=Path('unused.exe'))
+            self.assertFalse(output.exists())
+
+    def test_a_wgc_request_is_not_served_by_printwindow(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory)/'window.png'
+            def helper(args, **_):
+                Path(args[args.index('--png') + 1]).write_bytes(b'frame')
+                return SimpleNamespace(returncode=0, stdout='{"backend": "printwindow"}', stderr='')
+            with patch('window_capture.validate_target'):
+                with patch('window_capture.subprocess.run', side_effect=helper) as run:
+                    with self.assertRaises(CaptureError):
+                        capture_png(output, hwnd=1, process_id=2, helper=Path('unused.exe'), backend='wgc')
+            run.assert_called_once()
+            self.assertFalse(output.exists())
+
+
+class EnsureHelperTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        root = Path(self.temporary.name)
+        self.sources = root/'tools/window_capture'
+        self.sources.mkdir(parents=True)
+        (self.sources/'capture.cpp').write_text('source')
+        self.published = self.sources/'build/published/window_capture.exe'
+        for name, value in (('HELPER_SOURCES', self.sources), ('PUBLISHED_HELPER', self.published),
+                            ('HELPER_CANDIDATES', (self.published,))):
+            patcher = patch.object(window_capture, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        environment = patch.dict('os.environ', clear=False)
+        environment.start()
+        self.addCleanup(environment.stop)
+        window_capture.os.environ.pop('WINDOW_CAPTURE', None)
+        window_capture.os.environ['CMAKE'] = 'cmake-test'
+
+    def build(self, code=0):
+        def run(command, **_):
+            if '--build' in command:
+                staged = self.sources/'build/staging/Release/window_capture.exe'
+                staged.parent.mkdir(parents=True, exist_ok=True)
+                staged.write_bytes(b'built' if code == 0 else b'half')
+            return SimpleNamespace(returncode=code, stdout='out', stderr='compile error' if code else '')
+        return patch('window_capture.subprocess.run', side_effect=run)
+
+    def test_missing_explicit_helper_errors_and_never_builds(self):
+        with self.build() as run:
+            with self.assertRaisesRegex(CaptureError, 'missing'):
+                ensure_helper(Path(self.temporary.name)/'none.exe')
+            run.assert_not_called()
+
+    def test_explicit_helper_is_used_as_given(self):
+        explicit = Path(self.temporary.name)/'explicit.exe'
+        explicit.write_bytes(b'old')
+        with self.build() as run:
+            self.assertEqual(ensure_helper(explicit), explicit)
+            run.assert_not_called()
+
+    def test_missing_helper_is_built_and_published(self):
+        with self.build() as run:
+            self.assertEqual(ensure_helper(), self.published)
+        self.assertEqual(run.call_count, 2)
+        self.assertEqual(self.published.read_bytes(), b'built')
+
+    def test_stale_helper_is_built(self):
+        self.published.parent.mkdir(parents=True)
+        self.published.write_bytes(b'old')
+        window_capture.os.utime(self.published, (1, 1))
+        with self.build():
+            self.assertEqual(ensure_helper(), self.published)
+        self.assertEqual(self.published.read_bytes(), b'built')
+
+    def test_failed_build_reports_its_log_and_publishes_nothing(self):
+        with self.build(code=1):
+            with self.assertRaises(CaptureError) as raised:
+                ensure_helper()
+        self.assertEqual(raised.exception.diagnostics['error'], 'native_tool_build_failed')
+        self.assertIn('compile error', Path(raised.exception.diagnostics['log']).read_text(encoding='utf-8'))
+        self.assertFalse(self.published.exists())
 
 
 if __name__ == '__main__':

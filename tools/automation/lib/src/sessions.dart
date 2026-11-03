@@ -11,6 +11,7 @@ import 'gateway.dart';
 import 'host.dart';
 import 'protocol.dart';
 import 'windows.dart';
+import 'windows_launch.dart';
 import 'target_platform.dart';
 import 'unix_process.dart';
 import 'unix_target.dart';
@@ -132,6 +133,8 @@ class Session {
     this.windowsIdentity,
     this.unixTarget,
     this.unixIdentity,
+    this.executable,
+    this.launch,
   });
   final String id, project, entrypoint;
   final TargetPlatform platform;
@@ -140,7 +143,16 @@ class Session {
   final FlutterConnection connection;
   final AndroidDevice? android;
   final UnixTarget? unixTarget;
+
+  /// Set for a session started by `launch`: what it started and what the
+  /// launcher observed. Observations, not failures.
+  final String? executable;
+  final Json? launch;
   UnixIdentity? unixIdentity;
+
+  /// A controller attached to an app it did not start only detaches from it.
+  String get controllerStop =>
+      executableProcess != null || launch != null ? 'app.detach' : 'app.stop';
   String? get deviceId => android?.serial ?? unixTarget?.deviceId;
   String? get package => android?.package ?? unixTarget?.bundleId;
   FlutterProcess? flutter;
@@ -205,6 +217,8 @@ class Session {
     'deviceId': deviceId,
     'package': package,
     'windowsIdentity': windowsIdentity?.toJson(),
+    'executable': ?executable,
+    'launch': ?launch,
     'androidIdentity': androidIdentity,
     'unixIdentity': unixIdentity?.toJson(),
     'native': lastState['native'],
@@ -393,6 +407,7 @@ class Sessions {
     Json args,
     Cancellation cancellation, {
     bool attach = false,
+    bool launch = false,
   }) async {
     final id = args.text('sessionId', fallback: 'default');
     if (!RegExp(r'^[A-Za-z0-9_-]{1,64}$').hasMatch(id)) {
@@ -415,6 +430,13 @@ class Sessions {
           // start must not silently adopt an attached session, nor attach
           // reuse an owned one; ownership decides who stops the app.
           attach == existing.owned ||
+          launch != (existing.launch != null) ||
+          (launch &&
+              existing.executable !=
+                  resolveProjectExecutable(
+                    args.text('project'),
+                    buildMode: args.text('buildMode', fallback: 'debug'),
+                  )) ||
           (args['entrypoint'] != null &&
               !p.equals(
                 p.normalize(p.join(existing.project, args.text('entrypoint'))),
@@ -448,7 +470,43 @@ class Sessions {
       }
     }
     final platform = TargetPlatform.values.byName(args.text('platform'));
+    if (launch && platform != TargetPlatform.windows) {
+      throw const AutomationError(
+        'unsupported_platform',
+        'launch is Windows only',
+      );
+    }
     platform.requireHost();
+    // A shared service has no workspace of its own: launch never defaults this.
+    final executable = launch
+        ? resolveProjectExecutable(
+            args.text('project'),
+            buildMode: args.text('buildMode', fallback: 'debug'),
+          )
+        : null;
+    if (launch &&
+        !File(
+          p.join(
+            args.text('project'),
+            args.text('entrypoint', fallback: platform.entrypoint),
+          ),
+        ).existsSync()) {
+      // Hot reload compiles this file, so it must be the one that was built.
+      throw AutomationError(
+        'invalid_argument',
+        'entrypoint must name the Dart file this build was made from',
+        {'entrypoint': args.text('entrypoint', fallback: platform.entrypoint)},
+      );
+    }
+    final launchArguments = launch && args['args'] != null
+        ? args.items('args').map((value) {
+            if (value is String) return value;
+            throw const AutomationError(
+              'invalid_argument',
+              'args must be strings',
+            );
+          }).toList()
+        : const <String>[];
     final project = p.normalize(
       Directory(args.text('project', fallback: tools.fixture)).absolute.path,
     );
@@ -515,6 +573,7 @@ class Sessions {
     FlutterConnection? connection;
     Session? session;
     UnixIdentity? launchedIdentity;
+    final launcher = launch ? WindowsLauncher(host, tools) : null;
     try {
       await unixTarget?.ready(cancellation);
       if (!attach) await unixTarget?.requireStopped(cancellation);
@@ -530,6 +589,23 @@ class Sessions {
       String uri;
       if (attach) {
         uri = args.text('vmUri');
+      } else if (launcher != null) {
+        await launcher.launch(
+          executable!,
+          launchArguments,
+          File(p.join(directory.path, 'app.log')),
+          cancellation,
+        );
+        // Attaching starts nothing: it gives the session the controller that
+        // hot reload and restart need, as the macOS path does.
+        resident = await _flutter(
+          launchAttachArguments(launcher.vmUri!, entrypoint),
+          project,
+          directory,
+          {},
+          cancellation,
+        );
+        uri = resident.vmUri!;
       } else if (platform == TargetPlatform.macos) {
         if (!fixture) {
           throw const AutomationError(
@@ -669,7 +745,16 @@ class Sessions {
       cancellation.check();
       connection = FlutterConnection(official, uri, protocol);
       await connection.connect(
-        validateProcess: unixTarget == null
+        validateProcess: launcher != null
+            ? (pid) async {
+                if (pid != launcher.identity!.pid) {
+                  throw const AutomationError(
+                    'target_changed',
+                    'VM service does not belong to the launched process',
+                  );
+                }
+              }
+            : unixTarget == null
             ? null
             : (pid) async {
                 final identity = UnixIdentity.read(pid);
@@ -708,6 +793,12 @@ class Sessions {
           'Cannot inspect Windows process identity',
         );
       }
+      if (launcher != null && !launcher.identity!.same(windowsIdentity)) {
+        throw const AutomationError(
+          'target_changed',
+          'App state does not describe the launched process',
+        );
+      }
       session = Session(
         id: id,
         platform: platform,
@@ -723,6 +814,8 @@ class Sessions {
         windowsIdentity: windowsIdentity,
         unixTarget: unixTarget,
         unixIdentity: unixIdentity,
+        executable: executable,
+        launch: launcher?.observations,
       );
       session.androidIdentity = await android?.identity();
       session.lastState = state;
@@ -743,12 +836,17 @@ class Sessions {
       }
 
       await step('Disconnect', () async => connection?.disconnect());
+      if (launcher != null) {
+        await step('Launched app rollback', launcher.rollback);
+      }
       if (resident != null && !resident.exited) {
         final controller = resident;
         await step(
           'Controller stop',
           () => controller.request(
-            executableProcess == null ? 'app.stop' : 'app.detach',
+            executableProcess == null && launcher == null
+                ? 'app.stop'
+                : 'app.detach',
           ),
         );
         await step('Controller exit', () => host.terminate(controller.process));
@@ -797,15 +895,26 @@ class Sessions {
         await File(p.join(directory.path, 'start-cleanup.json')).writeAsString(
           jsonEncode({'error': '$error', 'cleanup': cleanupErrors}),
         );
-        if (error is AutomationError) {
-          Error.throwWithStackTrace(
-            AutomationError(error.code, error.message, {
+      }
+      if (error is AutomationError &&
+          (cleanupErrors.isNotEmpty || launcher?.observations != null)) {
+        Error.throwWithStackTrace(
+          AutomationError(
+            error.code,
+            launcher != null && error.code == 'app_not_ready'
+                ? 'The launched build has no Driver test hooks. Build the '
+                      'project\'s Debug test entrypoint with automation_build; '
+                      'the launched instance was stopped'
+                : error.message,
+            {
               ...error.detail,
-              'cleanupErrors': cleanupErrors,
-            }),
-            stack,
-          );
-        }
+              if (launcher?.observations != null)
+                'launch': launcher!.observations,
+              if (cleanupErrors.isNotEmpty) 'cleanupErrors': cleanupErrors,
+            },
+          ),
+          stack,
+        );
       }
       rethrow;
     }
@@ -906,13 +1015,11 @@ class Sessions {
     }
     if (ownedAlive) {
       try {
-        await session.flutter?.request(
-          session.executableProcess != null ? 'app.detach' : 'app.stop',
-        );
+        await session.flutter?.request(session.controllerStop);
       } catch (e) {
         errors.add('Controller stop: $e');
       }
-      if (session.executableProcess == null && session.flutter != null) {
+      if (session.controllerStop == 'app.stop' && session.flutter != null) {
         try {
           await session.flutter!.process.exitCode.timeout(
             const Duration(seconds: 5),

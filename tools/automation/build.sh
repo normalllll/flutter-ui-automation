@@ -12,14 +12,26 @@ dart pub get
 mkdir -p build
 dart compile exe bin/automation.dart -o build/automation
 if [[ "$platform" == linux ]]; then
-  cmake -S "$root/tools/linux_capture" -B "$root/tools/linux_capture/build"
-  cmake --build "$root/tools/linux_capture/build"
+  # Staged and published, as the service does: it accepts only published output.
+  staging="$root/tools/linux_capture/build/staging"
+  published="$root/tools/linux_capture/build/published"
+  cmake -S "$root/tools/linux_capture" -B "$staging"
+  cmake --build "$staging" --clean-first
+  mkdir -p "$published"
+  cp "$staging/capture" "$published/capture.partial"
+  mv -f "$published/capture.partial" "$published/capture"
 elif [[ "$platform" == macos ]]; then
-  bundle="$root/tools/macos_capture/build/FlutterUICapture.app"
+  # Staged and published, as the service does: it accepts only published output.
+  bundle="$root/tools/macos_capture/build/staging/FlutterUICapture.app"
+  published="$root/tools/macos_capture/build/published"
+  rm -rf "$bundle"
   mkdir -p "$bundle/Contents/MacOS"
   cp "$root/tools/macos_capture/Info.plist" "$bundle/Contents/Info.plist"
   xcrun swiftc -parse-as-library "$root/tools/macos_capture/main.swift" -o "$bundle/Contents/MacOS/capture"
   codesign --force --sign - --identifier io.github.normalllll.flutter-ui-automation.capture "$bundle"
+  mkdir -p "$published"
+  rm -rf "$published/FlutterUICapture.app"
+  mv "$bundle" "$published/FlutterUICapture.app"
 fi
 cd "$root/examples/capture_lab"
 flutter pub get

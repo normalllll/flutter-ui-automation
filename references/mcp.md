@@ -23,8 +23,13 @@ compiled service over SSH stdio.
 Minimum supported toolchains are Flutter 3.44.0 and Dart 3.12.0. SDK constraints
 declare lower bounds; no exact SDK version is pinned or parsed to block startup. Native media capture needs
 FFmpeg/FFprobe; Android needs ADB and an explicitly authorized device. Windows
-needs its C++/Windows SDK toolchain. Building the Windows fixture also builds the
-capture helper. Paths resolve from PATH, `FLUTTER_ROOT`, `ADB`, `FFMPEG`,
+needs its C++/Windows SDK toolchain. Native helpers are compiled, not bypassed: a
+capture or launch builds a helper that is missing or older than its sources (CMake
+from PATH, then Visual Studio's), publishes it only after a complete build, and
+otherwise fails with `native_tool_build_failed` and the log path. An explicit
+`WINDOW_CAPTURE`, `LINUX_CAPTURE` or `MACOS_CAPTURE` is used as given and never
+rebuilt; if it is missing, that is `missing_prerequisite`. `automation_environment`
+reports the state without building. Paths resolve from PATH, `FLUTTER_ROOT`, `ADB`, `FFMPEG`,
 `FFPROBE`, `WINDOW_CAPTURE`, `ANDROID_SDK_ROOT`, and `ANDROID_HOME`.
 The additional native helpers can be selected with `LINUX_CAPTURE` and
 `MACOS_CAPTURE`. `automation_environment` reports host platform, Linux display
@@ -223,11 +228,33 @@ Required hooks are `state`, `refresh`/`settle`, `appScreenshot`, and
 also needs its real native Flutter-view bounds and instance-token file. Preserve
 real Android lifecycle/focus; make text emulation explicit and reversible.
 
-`automation_session/start` launches only the verified fixture. Other projects
-build and launch their own Debug test entrypoint, then `attach` with its `vmUri`
-(and, on Android, the explicit `deviceId` and `package`). Attach never owns or
-stops that app. Missing hooks are reported rather than replaced by desktop or
-device-wide input.
+`automation_session/start` launches only the verified fixture. On Windows, build
+the workspace app's Debug test entrypoint with `automation_build`, then start it
+with `launch`, the one exception to that rule. On other platforms, the project
+launches its own Debug test entrypoint, then `attach`es with its `vmUri` (on Android
+with the explicit `deviceId` and `package`). Attach never owns or stops that app.
+Missing hooks are reported rather than replaced by desktop or device-wide input.
+
+`launch` takes `project`, the absolute root of the workspace's Flutter project, and
+optional `args`. Nothing defaults it, because the service is shared. The executable
+comes only from `<project>/build/windows/x64/runner/Debug/<BINARY_NAME>.exe`, with
+`BINARY_NAME` from `windows/CMakeLists.txt`; `buildMode: "profile"` selects Profile.
+It searches nowhere else, and a path resolving outside the project is
+`project_escape`. A missing build is `app_not_built`, naming that path; call
+`automation_build` with the same `project`. A build with no VM service is
+`no_vm_service`, and one without the required hooks is `app_not_ready`; either way
+the instance it started is stopped.
+
+Pass the `entrypoint` the build was made from; it defaults to the same file as
+`automation_build`. The session runs `flutter attach` on the launched app as its
+controller, so `hotReload` and `hotRestart` work as in other sessions. Attaching
+starts nothing, and `stop` detaches it.
+
+The session owns that one process. `stop` closes only it, by the same identity
+checks as other owned sessions, and nothing is ever killed by image name. The
+result shows `foregroundTaken`, `foregroundRestored`, `userInputDuringLaunch`,
+`lockTaken`, `belowForeground`, `windowFoundMs` and related fields beside the session, and `state` repeats them under `launch`. They are
+[observations](foreground.md#launch-without-activation), not capture failures.
 
 The default Android entrypoint is `tool/automation/android_mcp.dart`. The service
 checks its marker and isolated application ID before launch, then validates the

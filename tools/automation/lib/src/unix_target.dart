@@ -4,6 +4,7 @@ import 'package:path/path.dart' as p;
 import 'package:image/image.dart' as image;
 
 import 'host.dart';
+import 'native_tools.dart';
 import 'pixels.dart';
 import 'protocol.dart';
 import 'target_platform.dart';
@@ -153,31 +154,102 @@ class UnixTarget {
     }
   }
 
-  String get captureHelper {
-    final key = platform == TargetPlatform.linux
-        ? 'LINUX_CAPTURE'
-        : 'MACOS_CAPTURE';
-    final explicit = host.environment[key];
-    final helper =
-        explicit ??
-        (platform == TargetPlatform.linux
-            ? p.join(tools.root, 'tools', 'linux_capture', 'build', 'capture')
-            : p.join(
-                tools.root,
-                'tools',
-                'macos_capture',
-                'build',
-                'FlutterUICapture.app',
-                'Contents',
-                'MacOS',
-                'capture',
-              ));
-    if (!File(helper).existsSync()) {
-      throw AutomationError('missing_prerequisite', 'Build $key helper', {
-        'path': helper,
-      });
+  /// Same commands as `tools/automation/build.sh`, staged and published so an
+  /// interrupted build never passes for a finished one.
+  NativeTool captureTool([String Function()? cmake]) {
+    final linux = platform == TargetPlatform.linux;
+    final sources = p.join(
+      tools.root,
+      'tools',
+      linux ? 'linux_capture' : 'macos_capture',
+    );
+    final staging = p.join(sources, 'build', 'staging');
+    final variable = linux ? 'LINUX_CAPTURE' : 'MACOS_CAPTURE';
+    if (linux) {
+      final published = p.join(sources, 'build', 'published', 'capture');
+      return NativeTool(
+        name: 'linux_capture',
+        variable: variable,
+        explicit: host.environment[variable],
+        sources: sources,
+        candidates: [published],
+        stagedOutput: p.join(staging, 'capture'),
+        publishedOutput: published,
+        steps: () => [
+          BuildStep(cmake?.call() ?? 'cmake', ['-S', sources, '-B', staging]),
+          BuildStep(cmake?.call() ?? 'cmake', [
+            '--build',
+            staging,
+            '--clean-first',
+          ]),
+        ],
+      );
     }
-    return helper;
+    const bundle = 'FlutterUICapture.app';
+    final published = p.join(sources, 'build', 'published', bundle);
+    final inner = p.join('Contents', 'MacOS', 'capture');
+    final stagedBundle = p.join(staging, bundle);
+    return NativeTool(
+      name: 'macos_capture',
+      variable: variable,
+      explicit: host.environment[variable],
+      sources: sources,
+      candidates: [p.join(published, inner)],
+      stagedOutput: stagedBundle,
+      publishedOutput: published,
+      publishedExecutable: p.join(published, inner),
+      prepare: () async {
+        final macos = Directory(p.join(stagedBundle, 'Contents', 'MacOS'));
+        await macos.create(recursive: true);
+        await File(
+          p.join(sources, 'Info.plist'),
+        ).copy(p.join(stagedBundle, 'Contents', 'Info.plist'));
+      },
+      steps: () => [
+        BuildStep('xcrun', [
+          'swiftc',
+          '-parse-as-library',
+          p.join(sources, 'main.swift'),
+          '-o',
+          p.join(stagedBundle, inner),
+        ]),
+        BuildStep('codesign', [
+          '--force',
+          '--sign',
+          '-',
+          '--identifier',
+          'io.github.normalllll.flutter-ui-automation.capture',
+          stagedBundle,
+        ]),
+      ],
+    );
+  }
+
+  /// The capture helper built from the current sources; builds it if necessary.
+  Future<String> captureHelper({Cancellation? cancellation}) async {
+    if (platform != TargetPlatform.linux) {
+      return ensureNativeTool(host, captureTool(), cancellation: cancellation);
+    }
+    final status = nativeToolStatus(captureTool());
+    if (status.usable || status.state == 'explicit_missing') {
+      return ensureNativeTool(host, captureTool(), cancellation: cancellation);
+    }
+    final String cmake;
+    try {
+      cmake = await findCmake(host, tools, cancellation: cancellation);
+    } on AutomationError catch (error) {
+      if (error.code != 'missing_prerequisite') rethrow;
+      throw AutomationError(
+        'native_tool_build_failed',
+        'linux_capture must be compiled, but CMake was not found: ${error.message}',
+        {'tool': 'linux_capture'},
+      );
+    }
+    return ensureNativeTool(
+      host,
+      captureTool(() => cmake),
+      cancellation: cancellation,
+    );
   }
 
   Future<Json> screenshot(
@@ -225,7 +297,7 @@ class UnixTarget {
           metadata = {'source': 'iOS Simulator display', 'deviceId': deviceId};
         } else {
           final result = await host.run(
-            captureHelper,
+            await captureHelper(cancellation: cancellation),
             [
               '--pid',
               '${identity.pid}',

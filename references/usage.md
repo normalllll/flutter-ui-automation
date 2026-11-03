@@ -9,24 +9,19 @@ foreground focus or injecting desktop input.
 
 Use native Windows, Python 3.11+, Visual C++/Windows SDK and CMake. Recording
 requires FFmpeg on PATH. The Python wrapper uses only the standard library.
-Build the C++ helper from the repository root:
-
-```powershell
-cmake -S tools/window_capture -B tools/window_capture/build -A x64
-cmake --build tools/window_capture/build --config Release
-```
-
-Pass this standalone helper path explicitly. The wrapper's default helper path
-is the fixture build's `examples/capture_lab/build/windows/x64/runner/Debug/window_capture.exe`.
-No Flutter SDK is required when using the standalone CMake build.
+Without `--helper`, the wrapper uses `WINDOW_CAPTURE`, then the published helper,
+and compiles and publishes one when it is missing or older than its sources. A
+failed build stops with its log path, and an interrupted one is never accepted. A
+missing explicit helper is an error and is not rebuilt. To use a helper you compiled
+yourself, pass it with `--helper`. No Flutter SDK is required.
 
 ## Capture an authorized target
 
 Supply the actual HWND and PID of the selected application:
 
 ```powershell
-python scripts/window_capture.py screenshot --hwnd 123456 --pid 1234 --helper tools/window_capture/build/Release/window_capture.exe --backend wgc --output artifacts/window.png
-python scripts/window_capture.py record --hwnd 123456 --pid 1234 --helper tools/window_capture/build/Release/window_capture.exe --backend wgc --output artifacts/window.mp4 --seconds 8 --fps 12
+python scripts/window_capture.py screenshot --hwnd 123456 --pid 1234 --backend wgc --output artifacts/window.png
+python scripts/window_capture.py record --hwnd 123456 --pid 1234 --backend wgc --output artifacts/window.mp4 --seconds 8 --fps 12
 ```
 
 Supported backends are `wgc` and `printwindow`; the wrapper defaults to
@@ -41,7 +36,7 @@ If the application's authorized test hooks expose a marker, pass its exact token
 and bounds. Physical-client coordinates use `--probe`:
 
 ```powershell
-python scripts/window_capture.py screenshot --hwnd 123456 --pid 1234 --helper tools/window_capture/build/Release/window_capture.exe --backend wgc --output artifacts/window.png --probe 42 1700 1000 192 12
+python scripts/window_capture.py screenshot --hwnd 123456 --pid 1234 --backend wgc --output artifacts/window.png --probe 42 1700 1000 192 12
 ```
 
 `--probe-json FILE` accepts `{token, rect: {x, y, width, height}, pixelRatio}`

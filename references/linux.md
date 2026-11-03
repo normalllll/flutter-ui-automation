@@ -17,7 +17,7 @@ From the complete repository:
 bash tools/automation/build.sh linux
 ```
 
-This compiles the resident MCP, `tools/linux_capture/build/capture` and the
+This compiles the resident MCP, `tools/linux_capture/build/published/capture` and the
 fixture's dedicated `lib/platform_driver_main.dart` Debug entrypoint. Set
 `LINUX_CAPTURE` only when using a separately installed helper.
 

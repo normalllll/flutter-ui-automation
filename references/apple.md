@@ -12,14 +12,14 @@ bash tools/automation/build.sh macos
 ```
 
 The build creates a Debug fixture and the ad-hoc-signed helper bundle
-`tools/macos_capture/build/FlutterUICapture.app`. The helper uses ScreenCaptureKit
+`tools/macos_capture/build/published/FlutterUICapture.app`. The helper uses ScreenCaptureKit
 and requires macOS 14+ for its screenshot API. Its default executable is inside
 `Contents/MacOS/capture`; `MACOS_CAPTURE` can override that path.
 
 Preflight does not display a permission dialog:
 
 ```bash
-tools/macos_capture/build/FlutterUICapture.app/Contents/MacOS/capture --preflight
+tools/macos_capture/build/published/FlutterUICapture.app/Contents/MacOS/capture --preflight
 ```
 
 After the person permits the system prompt, `--authorize` requests Screen

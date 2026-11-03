@@ -17,6 +17,35 @@ service tokens and device identifiers remain in ignored local artifacts.
 | Repository | Source/metadata/document links and `git diff --check` passed | Excludes ignored build, media, session and lock files from published source |
 | CI configuration | Actionlint passed; Linux/Windows/macOS matrix, native/Apple builds and isolated Linux runtime checks configured | Remote execution of the latest changes is pending until they are pushed |
 
+`tools/automation/bin/check_launch.dart` validates changes to the Windows launcher.
+It is for development and CI-style runs, never a step before using the tool: it
+generates a `flutter create` project, builds it and starts real windows.
+
+| Target (through `launch`) | Runs | `foregroundTaken` | Ended behind the foreground | Native and app images |
+| --- | --- | --- | --- | --- |
+| Stock runner | 5 | none | 5 | WGC, PrintWindow and app correct on the window behind others |
+| Stock runner, no Driver hooks | 1 | none | rolled back | `app_not_ready`; process gone, no session left |
+| Fixture | 1 | none | 1 | WGC, PrintWindow and app correct |
+| Runner edited to `SW_SHOWMAXIMIZED` | 2 | none | 2 | Correct; above the foreground when first placed, as the limits describe |
+
+An earlier build, which took the lock only once, reported `foregroundTaken: true`
+about 10 ms after the window was found in one run. Its cause was not established;
+user input is a candidate. The lock is now re-asserted. No run since has taken the
+foreground, so giving it back with `foregroundRestored` has not been exercised on a
+real window. Whether the launcher has the foreground rights to give it back, and
+how a real click during a launch is classified, can only be shown on a real desktop
+and are not verified; no run provokes either. Unit tests cover the failed-attach
+rollback and `stop` with fakes.
+
+After placement became asynchronous, 3 more stock launches and 1 `SW_SHOWMAXIMIZED`
+launch gave the same results: `foregroundTaken` false and behind the foreground. Each
+re-asserted lock was refused, so `lockTaken` reads `unverified` in all of them.
+
+Hot reload and hot restart reached the app on 2 further stock launches, through a
+`flutter attach` controller. A source marker changed after each. `foregroundTaken`
+was false, and foreground sampling every 50 ms through attach, reload and restart
+never saw the app.
+
 Local runtime measurements used Flutter 3.47.8 / Dart 3.13.7. Minimum supported
 toolchains are Flutter 3.44.0 / Dart 3.12.0, based on the embedded server's Dart
 requirement and the corresponding Flutter release. SDK constraints declare lower

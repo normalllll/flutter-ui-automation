@@ -5,6 +5,7 @@ import 'package:ffi/ffi.dart';
 import 'package:path/path.dart' as p;
 
 import 'host.dart';
+import 'native_tools.dart';
 import 'protocol.dart';
 
 class WindowsIdentity {
@@ -195,14 +196,16 @@ class WindowsApi {
 }
 
 class WindowsCapture {
-  WindowsCapture(this.host, this.tools);
+  WindowsCapture(this.host, this.tools, {WindowsApi? api})
+    : api = api ?? WindowsApi();
   final Host host;
   final Toolchain tools;
-  final api = WindowsApi();
+  final WindowsApi api;
   Future<Json> environment(Json native, Cancellation cancellation) async {
+    final helper = await tools.helper(host, cancellation: cancellation);
     api.requireWindow(native.integer('hwnd'), native.integer('pid'));
     return decodeObject(
-      (await host.run(tools.helper, [
+      (await host.run(helper, [
         '--hwnd',
         '${native.integer('hwnd')}',
         '--environment',
@@ -228,6 +231,8 @@ class WindowsCapture {
     String backend = 'wgc',
     required Cancellation cancellation,
   }) async {
+    // A helper that cannot be built ends this capture; nothing else stands in.
+    final helper = await tools.helper(host, cancellation: cancellation);
     final file = File(output).absolute;
     final partial = File('${file.path}.partial.png');
     final diagnostic = File(
@@ -240,7 +245,7 @@ class WindowsCapture {
     try {
       api.requireWindow(native.integer('hwnd'), native.integer('pid'));
       final result = await host.run(
-        tools.helper,
+        helper,
         [
           '--hwnd',
           '${native.integer('hwnd')}',
@@ -268,12 +273,13 @@ class WindowsCapture {
         }
         throw AutomationError(
           'capture_failed',
-          '${p.basename(tools.helper)} exited ${result.code}',
+          '${p.basename(helper)} exited ${result.code}',
           {'stderr': result.error, 'helper': ?report},
         );
       }
       api.requireWindow(native.integer('hwnd'), native.integer('pid'));
       final metadata = decodeObject(result.text);
+      requireBackend(metadata, backend);
       if (probe != null && metadata['probeMatched'] != true) {
         throw const AutomationError(
           'stale_presentation',
@@ -292,6 +298,18 @@ class WindowsCapture {
     } finally {
       if (await partial.exists()) await partial.delete();
     }
+  }
+}
+
+/// A report names the backend that produced the output, which must be the one
+/// requested: a `wgc` request is never served by `printwindow`.
+void requireBackend(Json metadata, String requested) {
+  if (metadata['backend'] != requested) {
+    throw AutomationError(
+      'capture_failed',
+      'Helper reported backend ${metadata['backend']} for a $requested request',
+      {'requestedBackend': requested, 'reportedBackend': metadata['backend']},
+    );
   }
 }
 
