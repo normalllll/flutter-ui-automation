@@ -301,8 +301,13 @@ class UnixTarget {
             [
               '--pid',
               '${identity.pid}',
-              '--window',
-              '${native.integer('windowId')}',
+              // An app that does not report its window is captured by its
+              // only on-screen window, as Windows finds an HWND by PID.
+              if (platform != TargetPlatform.macos ||
+                  native['windowId'] != null) ...[
+                '--window',
+                '${native.integer('windowId')}',
+              ],
               '--output',
               partial,
             ],
@@ -311,9 +316,12 @@ class UnixTarget {
           );
           if (result.code != 0) {
             throw AutomationError(
-              result.error.contains('screen_recording_permission_required')
-                  ? 'screen_recording_permission_required'
-                  : 'capture_failed',
+              [
+                    'screen_recording_permission_required',
+                    'ambiguous_window',
+                    'target_unavailable',
+                  ].where(result.error.contains).firstOrNull ??
+                  'capture_failed',
               result.error,
             );
           }
@@ -321,11 +329,13 @@ class UnixTarget {
         }
         final bytes = await File(partial).readAsBytes();
         final size = pngSize(bytes);
-        final bounds = native.child('viewBounds');
+        final viewBounds = native['viewBounds'] is Json
+            ? native.child('viewBounds')
+            : null;
         final sideways =
             platform == TargetPlatform.ios &&
-            bounds.number('width') > size.width + 1 &&
-            bounds.number('width') <= size.height + 1;
+            native.child('viewBounds').number('width') > size.width + 1 &&
+            native.child('viewBounds').number('width') <= size.height + 1;
         var rotation =
             platform == TargetPlatform.ios &&
                 native['interfaceOrientation'] == 2
@@ -390,8 +400,9 @@ class UnixTarget {
             'width': size.width,
             'height': size.height,
             'rotationToAppDegrees': rotation.degrees,
-            'clientX': native.child('viewBounds')['x'],
-            'clientY': native.child('viewBounds')['y'],
+            // Without reported view bounds the comparison derives the offset.
+            'clientX': viewBounds?['x'],
+            'clientY': viewBounds?['y'],
             'lossless': true,
             'presentationVerified': probe != null,
           };
