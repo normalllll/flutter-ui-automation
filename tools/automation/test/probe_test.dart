@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter_ui_automation/src/pixels.dart';
 import 'package:image/image.dart' as image;
 import 'package:test/test.dart';
@@ -77,5 +79,74 @@ void main() {
       }
     }
     expect(markerMatches(pixels, _probe), false);
+  });
+
+  test('a 16-bit capture decodes the same token', () {
+    final deep = _capture().convert(format: image.Format.uint16);
+    expect(markerMatches(deep, _probe), true);
+  });
+
+  group('compareCapture', () {
+    late Directory directory;
+    setUp(() => directory = Directory.systemTemp.createTempSync('compare'));
+    tearDown(() => directory.deleteSync(recursive: true));
+
+    // A gradient with enough variance to pass the content check; rows above
+    // offsetY stand for a native title bar.
+    image.Image scene(int width, int height, {int offsetY = 0}) {
+      final pixels = image.Image(width: width, height: height);
+      for (final pixel in pixels) {
+        final y = pixel.y - offsetY;
+        pixel
+          ..r = pixel.x * 255 ~/ width
+          ..g = y < 0 ? 40 : y * 255 ~/ (height - offsetY)
+          ..b = 90;
+      }
+      return pixels;
+    }
+
+    Future<Map<String, Object?>> compare(
+      image.Image app,
+      image.Image native,
+      int? clientY,
+    ) {
+      final a = File('${directory.path}/app.png')
+        ..writeAsBytesSync(image.encodePng(app));
+      final n = File('${directory.path}/native.png')
+        ..writeAsBytesSync(image.encodePng(native));
+      return compareCapture(
+        {'path': a.path},
+        {
+          'path': n.path,
+          if (clientY != null) ...{'clientX': 0, 'clientY': clientY},
+        },
+        android: false,
+        state: const {},
+      );
+    }
+
+    test('without reported bounds the view sits below the title bar', () async {
+      final app = scene(320, 200);
+      final native = scene(320, 232, offsetY: 32);
+      expect((await compare(app, native, null))['passed'], true);
+    });
+
+    test('a full-size content view needs no offset', () async {
+      final app = scene(320, 200).convert(format: image.Format.uint16);
+      expect((await compare(app, scene(320, 200), null))['passed'], true);
+    });
+
+    test('a 16-bit app image matches its 8-bit window capture', () async {
+      // macOS app screenshots are 16-bit; window captures are 8-bit.
+      final app = scene(320, 200).convert(format: image.Format.uint16);
+      final native = scene(320, 232, offsetY: 32);
+      expect((await compare(app, native, 32))['passed'], true);
+    });
+
+    test('different content still fails across bit depths', () async {
+      final app = scene(320, 200).convert(format: image.Format.uint16);
+      final native = image.flipHorizontal(scene(320, 232, offsetY: 32));
+      expect((await compare(app, native, 32))['passed'], false);
+    });
   });
 }

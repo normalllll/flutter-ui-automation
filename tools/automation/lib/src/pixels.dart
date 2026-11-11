@@ -212,9 +212,9 @@ bool markerMatches(
           ),
         };
         final pixel = pixels.getPixel(rawX, rawY);
-        sum[0] += pixel.r;
-        sum[1] += pixel.g;
-        sum[2] += pixel.b;
+        sum[0] += _channel(pixel.rNormalized);
+        sum[1] += _channel(pixel.gNormalized);
+        sum[2] += _channel(pixel.bNormalized);
       }
     }
     samples.add([for (final v in sum) v / 9]);
@@ -252,6 +252,10 @@ bool probeBitsMatch(List<List<double>> samples, int token) {
   return true;
 }
 
+/// A channel on the 0–255 scale whatever the PNG's bit depth: macOS app
+/// screenshots are 16-bit while window captures are 8-bit.
+double _channel(num normalized) => normalized * 255;
+
 Future<bool> markerInFile(
   String path,
   Json probe, {
@@ -286,9 +290,14 @@ Future<Json> compareCapture(
           'width': left.width,
           'height': left.height,
         };
+  // A window capture whose app reports no view bounds holds the Flutter view
+  // at its left edge and bottom, below any native title bar.
   final bounds = android
       ? state.child('native').child('viewBounds')
-      : <String, Object?>{'x': native['clientX'], 'y': native['clientY']};
+      : <String, Object?>{
+          'x': native['clientX'] ?? 0,
+          'y': native['clientY'] ?? oriented.height - left.height,
+        };
   final x = content.integer('x'),
       y = content.integer('y'),
       w = content.integer('width'),
@@ -322,7 +331,11 @@ Future<Json> compareCapture(
   for (var yy = 0; yy < 54; yy++) {
     for (var xx = 0; xx < 96; xx++) {
       final aa = a.getPixel(xx, yy), bb = b.getPixel(xx, yy);
-      for (final pair in [(aa.r, bb.r), (aa.g, bb.g), (aa.b, bb.b)]) {
+      for (final pair in [
+        (_channel(aa.rNormalized), _channel(bb.rNormalized)),
+        (_channel(aa.gNormalized), _channel(bb.gNormalized)),
+        (_channel(aa.bNormalized), _channel(bb.bNormalized)),
+      ]) {
         sum += (pair.$1 - pair.$2).abs();
         mean += pair.$2;
         squares += pair.$2 * pair.$2;
