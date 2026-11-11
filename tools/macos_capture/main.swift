@@ -7,6 +7,10 @@ import UniformTypeIdentifiers
 @main
 struct Capture {
   static func main() async {
+    // ScreenCaptureKit and CoreGraphics need this process's WindowServer
+    // connection; a command-line launch has none until the shared
+    // application is created.
+    _ = NSApplication.shared
     do {
       let args = CommandLine.arguments
       if args.contains("--authorize") {
@@ -30,10 +34,24 @@ struct Capture {
       guard #available(macOS 14.0, *) else {
         throw NSError(domain: "capture", code: 4, userInfo: [NSLocalizedDescriptionKey: "Window screenshots require macOS 14 or newer"])
       }
-      let pid = try option("--pid"), identifier = try option("--window"), output = try option("--output")
+      let pid = try option("--pid"), output = try option("--output")
       let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
-      guard let window = content.windows.first(where: { String($0.windowID) == identifier && String($0.owningApplication?.processID ?? 0) == pid }) else {
-        throw NSError(domain: "target_changed", code: 5, userInfo: [NSLocalizedDescriptionKey: "Window does not belong to selected process"])
+      let owned = content.windows.filter { String($0.owningApplication?.processID ?? 0) == pid }
+      let window: SCWindow
+      if args.contains("--window") {
+        let identifier = try option("--window")
+        guard let match = owned.first(where: { String($0.windowID) == identifier }) else {
+          throw NSError(domain: "target_changed", code: 5, userInfo: [NSLocalizedDescriptionKey: "Window does not belong to selected process"])
+        }
+        window = match
+      } else {
+        // Without a window ID, the process's single normal on-screen window.
+        let candidates = owned.filter { $0.isOnScreen && $0.windowLayer == 0 && $0.frame.width > 1 && $0.frame.height > 1 }
+        guard candidates.count == 1, let only = candidates.first else {
+          throw NSError(domain: candidates.isEmpty ? "target_unavailable" : "ambiguous_window", code: 5,
+                        userInfo: [NSLocalizedDescriptionKey: "Expected one on-screen window for the process, found \(candidates.count)"])
+        }
+        window = only
       }
       let filter = SCContentFilter(desktopIndependentWindow: window)
       let configuration = SCStreamConfiguration()
