@@ -48,7 +48,7 @@ class Broker {
         'pid': pid,
         'port': _server!.port,
         'token': token,
-        'version': '0.2.0',
+        'version': '0.4.0',
       });
       _server!.listen((request) {
         final call = _serve(request);

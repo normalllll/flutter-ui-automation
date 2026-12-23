@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.2.0 — unreleased
+## 0.4.0 — unreleased
 
 - Report a service that no longer matches its sources. The build scripts embed a
   source fingerprint; `automation_environment` and `automation_service` return
@@ -21,6 +21,9 @@
   `native_tool_build_failed`. A missing `WINDOW_CAPTURE` now raises
   `missing_prerequisite` instead of falling through to another helper, and a report
   naming a backend other than the requested one fails that capture.
+
+## 0.2.0 — unreleased
+
 - Rewrite the README as an introduction with an architecture diagram, add a
   Simplified Chinese README, and move the step-by-step walkthrough to
   `docs/quickstart.md`.

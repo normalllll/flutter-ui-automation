@@ -1,6 +1,6 @@
 name: flutter_ui_automation
 description: Persistent cross-platform Flutter automation with embedded Dart MCP.
-version: 0.2.0
+version: 0.4.0
 publish_to: none
 environment:
   # Lower bound required by the embedded official server, not an SDK pin.

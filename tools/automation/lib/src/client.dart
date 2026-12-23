@@ -91,7 +91,7 @@ class WireClient {
       'capabilities': {
         'roots': {'listChanged': true},
       },
-      'clientInfo': {'name': 'flutter-ui-automation', 'version': '0.2.0'},
+      'clientInfo': {'name': 'flutter-ui-automation', 'version': '0.4.0'},
     });
     if (response['error'] != null) {
       throw AutomationError('initialize_failed', '$response');
