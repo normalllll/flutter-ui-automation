@@ -101,6 +101,7 @@ class AutomationGateway {
     required this.tools,
     required this.handle,
     required this.closeRuntime,
+    this.notice,
   }) {
     official = OfficialBridge(_forward);
   }
@@ -109,6 +110,11 @@ class AutomationGateway {
   final List<Json> tools;
   final ToolHandler handle;
   final Future<void> Function() closeRuntime;
+
+  /// Appended to the server instructions, the one text clients read before
+  /// choosing a tool. Null when there is nothing to report.
+  final String? notice;
+  final _initializing = <Object>{};
   late final OfficialBridge official;
   final _upstream = StreamChannelController<String>();
   final _lists = <Object, bool>{};
@@ -157,6 +163,17 @@ class AutomationGateway {
           }
         }
         if (official.receive(message) || _closing) return;
+        if (_initializing.remove(message['id']) &&
+            notice != null &&
+            message['result'] is Map<String, Object?>) {
+          final result = message.child('result');
+          result['instructions'] = [
+            ?result['instructions'],
+            notice,
+          ].join('\n\n');
+          external.sink.add(jsonEncode(message));
+          return;
+        }
         final append = _lists.remove(message['id']);
         if (append == true && message['result'] is Map<String, Object?>) {
           final result = message.child('result');
@@ -226,6 +243,9 @@ class AutomationGateway {
               local.cancellation.cancel();
               continue;
             }
+          }
+          if (method == 'initialize' && message['id'] != null) {
+            _initializing.add(message['id']!);
           }
           if (method == 'tools/list' && message['id'] != null) {
             _lists[message['id']!] =

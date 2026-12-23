@@ -18,7 +18,10 @@ try {
   & $dartPath pub get
   if ($LASTEXITCODE -ne 0) { throw 'Dart dependency resolution failed' }
   New-Item -ItemType Directory -Force -Path (Join-Path $packageRoot 'build') | Out-Null
-  & $dartPath compile exe bin/automation.dart -o build/automation.exe
+  # Lets the service report that its sources have changed since this build.
+  $fingerprint = & $dartPath run bin/fingerprint.dart | Select-Object -Last 1
+  if ($LASTEXITCODE -ne 0 -or $fingerprint -notmatch '^[0-9a-f]{64}$') { throw 'Source fingerprint failed' }
+  & $dartPath compile exe "--define=SOURCE_FINGERPRINT=$fingerprint" bin/automation.dart -o build/automation.exe
   if ($LASTEXITCODE -ne 0) { throw 'MCP compilation failed' }
 } finally { Pop-Location }
 if ($Fixture -ne 'none') {

@@ -67,6 +67,9 @@ Future<void> main(List<String> args) async {
     if (status['pid'] != server.pid) {
       throw StateError('MCP status did not identify the compiled service');
     }
+    if (status.child('build')['state'] != 'current') {
+      throw StateError('Compiled MCP does not match its sources: $status');
+    }
     // The helper only accepts integer fps. Validate this at the public wire
     // boundary, before any session or capture process is needed.
     for (final invalidArguments in <Json>[
@@ -134,6 +137,7 @@ Future<void> main(List<String> args) async {
       'dartSdkEnvironmentHints': false,
       'checks': [
         'compiled MCP initialization and merged tools',
+        'embedded fingerprint matches the current sources',
         'recording duration/fps validation before session access',
         'compiled CLI reuse of the same server',
         'EOF shutdown and descriptor cleanup',

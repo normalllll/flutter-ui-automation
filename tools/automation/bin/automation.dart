@@ -6,6 +6,7 @@ import 'package:dart_mcp/stdio.dart';
 import 'package:path/path.dart' as p;
 import 'package:stream_channel/stream_channel.dart';
 import 'package:flutter_ui_automation/src/broker.dart';
+import 'package:flutter_ui_automation/src/build_status.dart';
 import 'package:flutter_ui_automation/src/client.dart';
 import 'package:flutter_ui_automation/src/gateway.dart';
 import 'package:flutter_ui_automation/src/host.dart';
@@ -60,6 +61,8 @@ Future<void> run(List<String> arguments) async {
   if (!['mcp', 'serve'].contains(command)) {
     throw const FormatException('Use mcp, serve, or call TOOL JSON');
   }
+  final notice = buildStatus(tools.root)['message'] as String?;
+  if (notice != null) stderr.writeln(notice);
   final host = Host();
   late final AutomationRuntime runtime;
   late final Broker broker;
@@ -71,6 +74,7 @@ Future<void> run(List<String> arguments) async {
     local?.local ?? stdioChannel(input: stdin, output: stdout),
     flutterRoot: tools.flutterRoot,
     tools: toolDefinitions,
+    notice: notice,
     handle: (name, args, c) => forwarded
         ? brokerCall(tools, name, args, cancellation: c)
         : runtime.call(name, args, c),

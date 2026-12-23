@@ -44,7 +44,23 @@ format use the same executable and arguments. Do not also register a second
 official Dart MCP for this workflow. No user or agent configuration is changed
 automatically.
 
-After source/dependency upgrades, stop the service and rerun `build.ps1`. Ordinary
+After source/dependency upgrades, stop the service and rerun `build.ps1` or
+`build.sh`. The scripts embed a fingerprint of the service's Dart sources and
+`pubspec.yaml`, and `automation_environment` and `automation_service` `status`
+compare it with the checkout under `--root`:
+
+| `build.state` | Meaning |
+| --- | --- |
+| `current` | Compiled from the sources in the checkout |
+| `stale` | The sources changed since this service was compiled |
+| `unstamped` | Compiled without the build script, so it cannot be compared |
+| `source` | Running from source through `dart run` |
+| `unknown` | The sources are missing or unreadable |
+
+At startup, a message for any state other than `current` or `source` also goes to
+stderr and is appended to the MCP server instructions. The service never rebuilds
+itself, because that would interrupt its other clients. The check does not cover
+SDK or resolved dependency versions. Ordinary
 test actions and app source edits do not compile or restart the MCP executable.
 Fixture `automation_session/start` expects resolved Flutter dependencies;
 `automation_build` performs the normal Flutter build/resolution first.

@@ -29,6 +29,39 @@ void main() {
       await wire.foreign.sink.close();
     },
   );
+  test('a notice follows the official instructions', () async {
+    final root = Directory('../..').absolute.path;
+    Future<String> instructions(String? notice) async {
+      final wire = StreamChannelController<String>();
+      final running = AutomationGateway(
+        wire.local,
+        flutterRoot: Toolchain(root).flutterRoot,
+        tools: [],
+        handle: (_, _, _) async => toolResult({}),
+        closeRuntime: () async {},
+        notice: notice,
+      ).run();
+      final client = WireClient(
+        wire.foreign,
+        root: Directory(root).uri.toString(),
+      );
+      try {
+        final response = await client.request('initialize', {
+          'protocolVersion': '2025-06-18',
+          'capabilities': <String, Object?>{},
+          'clientInfo': {'name': 'test', 'version': '1'},
+        });
+        return response.child('result').text('instructions');
+      } finally {
+        await client.close();
+        expect(await running, 0);
+      }
+    }
+
+    final official = await instructions(null);
+    expect(official, isNotEmpty);
+    expect(await instructions('Rebuild'), '$official\n\nRebuild');
+  });
   test(
     'embedded official protocol, validation, cancellation and clean EOF',
     () async {

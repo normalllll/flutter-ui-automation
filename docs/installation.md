@@ -4,7 +4,9 @@ The current runtime is the [resident Dart MCP](../references/mcp.md). Build it
 once with `tools/automation/build.ps1`, using Dart already supplied by Flutter.
 Python is needed only for repository checks and standalone Windows capture;
 the resident workflow does not require it. Linux/macOS/iOS Simulator builds use
-`bash tools/automation/build.sh linux|macos|ios` on the target host.
+`bash tools/automation/build.sh linux|macos|ios` on the target host. After pulling
+an update, stop the service and run the same script again; the service reports when
+it no longer matches its sources.
 
 ## Get the source
 

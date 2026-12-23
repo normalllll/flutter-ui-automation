@@ -2,6 +2,10 @@
 
 ## 0.2.0 — unreleased
 
+- Report a service that no longer matches its sources. The build scripts embed a
+  source fingerprint; `automation_environment` and `automation_service` return
+  `build.state`, and startup adds a rebuild message to the MCP instructions.
+  `SKILL.md` now has explicit steps for building, updating and CLI use.
 - Let each project choose where its files go: `automation_build` and session
   `start`, `attach` and `launch` accept an absolute `output` directory. Results
   without one carry an `outputHint`, and `stop` and `recover` return the output

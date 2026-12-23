@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:path/path.dart' as p;
 
+import 'build_status.dart';
 import 'flutter_connection.dart';
 import 'foreground.dart';
 import 'gateway.dart';
@@ -250,7 +251,7 @@ final toolDefinitions = <Json>[
   ),
   definition(
     'automation_environment',
-    'Inspect service identity, backend paths, connected Android devices and available prerequisites. No app launch.',
+    'Inspect service identity, whether its build matches the current sources, backend paths, connected Android devices and available prerequisites. No app launch.',
     {},
     [],
   ),
@@ -327,6 +328,7 @@ class AutomationRuntime {
       if (args['action'] == 'stop') Timer.run(() => onStop?.call());
       return toolResult({
         'pid': pid,
+        'build': buildStatus(tools.root),
         'stopping': args['action'] == 'stop',
         'sessions': sessions.active.keys.toList(),
         'jobs': jobs.length,
@@ -1164,6 +1166,7 @@ class AutomationRuntime {
     return {
       'pid': pid,
       'runtime': 'Dart',
+      'build': buildStatus(tools.root),
       'hostPlatform': Platform.operatingSystem,
       'flutterRoot': tools.flutterRoot,
       'artifacts': tools.artifacts,

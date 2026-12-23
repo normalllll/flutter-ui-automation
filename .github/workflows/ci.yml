@@ -98,10 +98,11 @@ jobs:
           dart analyze
           dart test
           mkdir -p build
+          define="--define=SOURCE_FINGERPRINT=$(dart run bin/fingerprint.dart | tail -n 1)"
           if [[ "$RUNNER_OS" == "Windows" ]]; then
-            dart compile exe bin/automation.dart -o build/automation.exe
+            dart compile exe "$define" bin/automation.dart -o build/automation.exe
           else
-            dart compile exe bin/automation.dart -o build/automation
+            dart compile exe "$define" bin/automation.dart -o build/automation
           fi
           dart run bin/check_startup.dart
       - name: Analyze fixture

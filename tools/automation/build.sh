@@ -10,7 +10,10 @@ fi
 cd "$root/tools/automation"
 dart pub get
 mkdir -p build
-dart compile exe bin/automation.dart -o build/automation
+# Lets the service report that its sources have changed since this build.
+fingerprint="$(dart run bin/fingerprint.dart | tail -n 1)"
+[[ "$fingerprint" =~ ^[0-9a-f]{64}$ ]] || { echo 'Source fingerprint failed' >&2; exit 1; }
+dart compile exe "--define=SOURCE_FINGERPRINT=$fingerprint" bin/automation.dart -o build/automation
 if [[ "$platform" == linux ]]; then
   # Staged and published, as the service does: it accepts only published output.
   staging="$root/tools/linux_capture/build/staging"

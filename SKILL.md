@@ -16,6 +16,30 @@ requires no Python. Keep the app session alive while editing source; use hot
 reload/restart and continue with affected checks. Native/SDK changes still need
 rebuilds. Do not launch a new controller or app for each screenshot.
 
+## Prepare the service
+
+Do this before the first check, and again after updating this skill:
+
+1. **Build it if it is missing.** When `tools/automation/build/automation.exe`
+   (`automation` on Linux/macOS) does not exist, run
+   `tools/automation/build.ps1 -FlutterRoot FLUTTER_SDK` on Windows, or
+   `bash tools/automation/build.sh linux|macos|ios` on the target host. It needs
+   an installed Flutter SDK and may download packages. Nothing builds the service
+   for you; only the native capture helpers build themselves.
+2. **Rebuild it if it is out of date.** Check `build.state` from
+   `automation_environment`: `stale` or `unstamped` means rebuild with the same
+   script and restart the service. No `build` field means the service predates this
+   check, so rebuild it too. On Windows a running executable cannot be replaced. If
+   other sessions use it, ask the user to close them; do not kill processes.
+3. **Without the MCP tools, use the CLI.** Run `automation serve` once in the
+   background and send requests with `automation call`; see
+   [sessions, recovery and CLI](references/mcp.md#sessions-recovery-and-cli).
+   Do not fall back to desktop control or another capture method.
+4. **Ask before changing the user's MCP configuration.** Registering the service
+   makes its tools available in later sessions, usually after a client restart.
+
+If a build fails, report its output instead of working around it.
+
 ## Hard rules
 
 - **Native tools are compiled, never bypassed.** If WGC or another native tool is
@@ -124,7 +148,7 @@ unless specifically requested.
 
 - `tools/automation/`: resident Dart MCP, embedded official server, shared Driver
   connection, scoped capture/media, jobs and CLI broker. Current execution path;
-  `build.ps1` compiles once and subsequent calls reuse the service.
+  `build.ps1`/`build.sh` compile it and subsequent calls reuse the service.
 - `references/mcp.md`: current API, editing loop, retries and ownership rules.
 
 Python remains only for developer repository checks and the independent Windows
