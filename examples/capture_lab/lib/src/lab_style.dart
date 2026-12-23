@@ -1,6 +1,6 @@
 import 'dart:math';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// Dark "instrument panel" palette for the fixture. Everything is static:
 /// decorative motion would keep transient callbacks alive and prevent the
