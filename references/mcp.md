@@ -162,6 +162,35 @@ finishes; interruption never promotes partial successes into acceptance.
 to one, checks presentation fences and stops its own sessions. It requires other
 sessions to be finished first.
 
+## Output and cleanup
+
+One service is shared by every project on the machine, so each project chooses
+where its files go. Pass `output`, an absolute directory, when opening a session
+(`start`, `attach`, `launch`) or building:
+
+```json
+{"action":"launch","sessionId":"app","project":"ABSOLUTE_PROJECT_PATH","output":"ABSOLUTE_OUTPUT_DIRECTORY"}
+```
+
+No directory name is prescribed. Follow the user's or project's convention, and
+prefer a location Git ignores. Captures, recordings, reports, app logs and job
+records go to `<output>/<sessionId>/`; build logs go directly under `output`,
+and build job records under `<output>/jobs/`. The choice lasts for the session:
+later captures take no path, and reopening a live session with a different
+`output` is `session_conflict`. A relative path is `invalid_argument`.
+
+Without `output`, files stay in the service's `--artifacts` root and results for
+other projects carry an `outputHint`. The service descriptor, leases and the
+`session.json` that recovery reads always stay in that root. So does the record of
+a job whose session never opened or has already stopped.
+
+Nothing is deleted automatically. `stop` and `recover` return the session's
+`output` and a `cleanupReminder`. Delete the files once you have confirmed they
+are no longer needed: results are reported, no open failure relies on them, and
+the user did not ask to keep them. Delete only what this work created, never a
+shared parent directory or another session's files. Without `output`, that
+directory also holds the recovery metadata, so stop the session first.
+
 ## Sessions, recovery and CLI
 
 `automation_session/list` reuses live instances; `state` validates their identity.

@@ -37,6 +37,14 @@ rebuilds. Do not launch a new controller or app for each screenshot.
   `belowForeground`, `windowFoundMs`) and the app runner's show call. Do not create
   test projects, try other launch methods or keep relaunching to investigate.
   `foregroundTaken` stays an observation and does not fail captures.
+- **Choose where output goes, then clean it up.** Pass `output`, an absolute
+  directory, to `automation_build` and to session `start`, `attach` and `launch`.
+  Follow the user's or project's convention for temporary files; without one, pick
+  a location in or beside the project that Git ignores, and say where it is.
+  Do not put another project's files, copies or scratch work in this skill's
+  directory. When the work is done and you have confirmed the files are no longer
+  needed, delete the ones you created. See
+  [output and cleanup](references/mcp.md#output-and-cleanup).
 
 ## Select the platform
 
@@ -57,7 +65,8 @@ rebuilds. Do not launch a new controller or app for each screenshot.
 - **Remote hosts:** read [references/remote.md](references/remote.md). Run the same
   MCP on the target host through SSH stdio; keep paths and artifacts host-scoped.
 
-Resolve paths from this skill directory. The working fixture stays under
+Resolve this skill's own scripts and references from its directory; output paths
+belong to the project under test. The working fixture stays under
 `examples/capture_lab/`; it is not a universal protocol for arbitrary release apps.
 
 ## Shared workflow
@@ -98,7 +107,9 @@ Resolve paths from this skill directory. The working fixture stays under
    uninterrupted background interval was not established; restore the latest
    actual platform state, including a focused window.
 6. Restore test modes and stop only sessions started for this work, unless the
-   user asked to keep them. Retain diagnostic artifacts and failed attempts.
+   user asked to keep them. Retain diagnostic artifacts and failed attempts while
+   the work or an open failure still relies on them, then delete what you created
+   once you have confirmed it is no longer needed.
    Required missing capabilities fail acceptance; optional unsupported native UI
    actions remain explicit rather than being counted as tested.
 

@@ -2,6 +2,10 @@
 
 ## 0.2.0 — unreleased
 
+- Let each project choose where its files go: `automation_build` and session
+  `start`, `attach` and `launch` accept an absolute `output` directory. Results
+  without one carry an `outputHint`, and `stop` and `recover` return the output
+  path with a reminder to delete files that are no longer needed.
 - Add `automation_session` action `launch` (Windows): it starts the Debug build of
   the explicitly named workspace project, places it behind the user's windows through
   a new `window_capture --launch`, reports `foregroundTaken`, tries to give the

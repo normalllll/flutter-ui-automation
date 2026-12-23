@@ -99,8 +99,11 @@ and is never presented as a lossless display master.
 
 ## Evidence
 
-Original media, logs and session metadata stay under the ignored `artifacts/`
-directory. Retry only a failed capture channel. Inspect original PNGs or
+The fixture's media, logs and session metadata stay under the ignored `artifacts/`
+directory. For your own project, pass `output` to choose the directory, and delete
+the files once they are no longer needed; see
+[output and cleanup](../references/mcp.md#output-and-cleanup).
+Retry only a failed capture channel. Inspect original PNGs or
 unscaled lossless extracts for text and antialiasing; MP4 previews are for
 browsing. See [capture fidelity](../references/capture.md) and
 [foreground simulation](../references/foreground.md).

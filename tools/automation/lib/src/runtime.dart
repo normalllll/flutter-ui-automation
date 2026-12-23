@@ -21,6 +21,14 @@ part 'verification.dart';
 
 Json string([List<String>? values]) => {'type': 'string', 'enum': ?values};
 Json boolean() => {'type': 'boolean'};
+Json outputDirectory() => {
+  'type': 'string',
+  'description':
+      'Absolute directory for retained files, chosen per project. Follow the '
+      'user or project convention and prefer a location Git ignores. Sessions '
+      'use a subdirectory named after sessionId. Defaults to the shared '
+      'service directory. Delete what you created once it is no longer needed.',
+};
 Json numeric(num min, num max, {bool integer = false}) => {
   'type': integer ? 'integer' : 'number',
   'minimum': min,
@@ -85,6 +93,7 @@ final toolDefinitions = <Json>[
       'package': string(),
       'hooks': string(['fixture']),
       'vmUri': string(),
+      'output': outputDirectory(),
       'buildMode': string(['debug', 'profile']),
       'args': {'type': 'array', 'items': string()},
       'placement': string(['auto', 'primary', 'secondary']),
@@ -187,6 +196,7 @@ final toolDefinitions = <Json>[
       'platform': string(TargetPlatform.values.map((p) => p.name).toList()),
       'project': string(),
       'entrypoint': string(),
+      'output': outputDirectory(),
       'job': boolean(),
     },
     ['platform'],
@@ -369,7 +379,7 @@ class AutomationRuntime {
         } finally {
           try {
             await writeJson(
-              File(p.join(tools.artifacts, 'jobs', '$id.json')),
+              File(p.join(_jobRecords(job), '$id.json')),
               job.toJson(),
             );
           } catch (e) {
@@ -383,6 +393,38 @@ class AutomationRuntime {
     }
     return _queued(name, args, cancellation);
   }
+
+  /// Job records hold a project's results, so they follow its chosen output.
+  /// Once that session is gone its output may have been deleted; do not
+  /// recreate it.
+  String _jobRecords(Job job) {
+    final shared = p.join(tools.artifacts, 'jobs');
+    if (job.name == 'automation_verify_cold') return shared;
+    if (job.name == 'automation_build') {
+      try {
+        final output = requestedOutput(job.arguments);
+        return output == null ? shared : p.join(output.path, 'jobs');
+      } on AutomationError {
+        // The job failed on this same argument; its record still has to land.
+        return shared;
+      }
+    }
+    final session =
+        sessions.active[job.arguments.text('sessionId', fallback: 'default')];
+    return session == null ||
+            p.equals(session.output.path, session.directory.path)
+        ? shared
+        : p.join(session.output.path, 'jobs');
+  }
+
+  /// Only another project's files are misplaced in the shared directory; the
+  /// fixture's belong there.
+  Json _opened(Session session) => {
+    ...session.toJson(),
+    if (p.equals(session.output.path, session.directory.path) &&
+        !p.equals(session.project, p.normalize(tools.fixture)))
+      'outputHint': outputHint,
+  };
 
   Future<Json> _queued(
     String name,
@@ -425,6 +467,7 @@ class AutomationRuntime {
       platform.requireHost();
       final project = args.text('project', fallback: tools.fixture);
       final target = args.text('entrypoint', fallback: platform.entrypoint);
+      final output = requestedOutput(args);
       final result = await host.run(
         tools.dart,
         tools.flutter([
@@ -442,7 +485,7 @@ class AutomationRuntime {
       );
       final log = File(
         p.join(
-          tools.artifacts,
+          output?.path ?? tools.artifacts,
           'build-${platform.name}-${DateTime.now().microsecondsSinceEpoch}.log',
         ),
       );
@@ -458,6 +501,12 @@ class AutomationRuntime {
         'platform': platform.name,
         'project': project,
         'log': log.path,
+        if (output == null &&
+            !p.equals(
+              p.normalize(p.absolute(project)),
+              p.normalize(tools.fixture),
+            ))
+          'outputHint': outputHint,
       });
     }
     if (name == 'automation_session') {
@@ -466,11 +515,13 @@ class AutomationRuntime {
         case 'start':
         case 'attach':
           return toolResult(
-            (await sessions.open(
-              args,
-              cancellation,
-              attach: args['action'] == 'attach',
-            )).toJson(),
+            _opened(
+              await sessions.open(
+                args,
+                cancellation,
+                attach: args['action'] == 'attach',
+              ),
+            ),
           );
         case 'launch':
           final launched = await sessions.open(
@@ -480,7 +531,7 @@ class AutomationRuntime {
           );
           return toolResult({
             ...launchSummary(launched.launch!),
-            ...launched.toJson(),
+            ..._opened(launched),
           });
         case 'list':
           return toolResult({
@@ -771,7 +822,7 @@ class AutomationRuntime {
       );
     }
     return p.join(
-      session.directory.path,
+      session.output.path,
       '$label-${DateTime.now().microsecondsSinceEpoch}',
     );
   }

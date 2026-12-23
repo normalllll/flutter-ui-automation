@@ -152,7 +152,7 @@ bitmap, so a call count would be meaningless).
 Example unscaled extract:
 
 ```powershell
-ffmpeg -ss 1 -i artifacts/window.lossless.mkv -frames:v 1 artifacts/frame-original.png
+ffmpeg -ss 1 -i OUTPUT_DIRECTORY/window.lossless.mkv -frames:v 1 OUTPUT_DIRECTORY/frame-original.png
 ```
 
 The resident defaults are app sampling at 5 fps on Windows and 2 fps on Android,

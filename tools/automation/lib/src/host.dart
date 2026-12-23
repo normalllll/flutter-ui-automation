@@ -264,6 +264,38 @@ class Toolchain {
   }
 }
 
+/// Resolves the caller's choice of where retained files go. The service is shared
+/// between projects, so a relative path has no meaningful base.
+Directory? requestedOutput(Json args) {
+  if (args['output'] == null) return null;
+  final path = args.text('output');
+  if (!p.isAbsolute(path)) {
+    throw const AutomationError(
+      'invalid_argument',
+      'output must be an absolute directory path',
+    );
+  }
+  final normalized = p.normalize(path);
+  if (FileSystemEntity.isFileSync(normalized)) {
+    throw AutomationError('invalid_argument', 'output names a file', {
+      'output': normalized,
+    });
+  }
+  return Directory(normalized);
+}
+
+const outputHint =
+    'No output was given, so files from this project are kept in the shared '
+    'service directory. Pass output, an absolute directory, to keep them '
+    'elsewhere: follow the user or project convention, and prefer a location '
+    'Git ignores.';
+
+const cleanupReminder =
+    'Retained files stay in output until someone deletes them. Once you have '
+    'confirmed they are no longer needed (results reported, no open failure '
+    'relies on them, and the user did not ask to keep them), delete the files '
+    'this work created and nothing else.';
+
 Future<void> writeJson(File file, Json value) async {
   await file.parent.create(recursive: true);
   final temporary = File('${file.path}.$pid.tmp');

@@ -20,9 +20,12 @@ yourself, pass it with `--helper`. No Flutter SDK is required.
 Supply the actual HWND and PID of the selected application:
 
 ```powershell
-python scripts/window_capture.py screenshot --hwnd 123456 --pid 1234 --backend wgc --output artifacts/window.png
-python scripts/window_capture.py record --hwnd 123456 --pid 1234 --backend wgc --output artifacts/window.mp4 --seconds 8 --fps 12
+python scripts/window_capture.py screenshot --hwnd 123456 --pid 1234 --backend wgc --output OUTPUT_DIRECTORY/window.png
+python scripts/window_capture.py record --hwnd 123456 --pid 1234 --backend wgc --output OUTPUT_DIRECTORY/window.mp4 --seconds 8 --fps 12
 ```
+
+Replace `OUTPUT_DIRECTORY` with a directory chosen for the project under test, and
+delete the files once they are no longer needed.
 
 Supported backends are `wgc` and `printwindow`; the wrapper defaults to
 PrintWindow. Recording accepts 1..120 seconds and integer rates from 1..60 fps.
@@ -36,7 +39,7 @@ If the application's authorized test hooks expose a marker, pass its exact token
 and bounds. Physical-client coordinates use `--probe`:
 
 ```powershell
-python scripts/window_capture.py screenshot --hwnd 123456 --pid 1234 --backend wgc --output artifacts/window.png --probe 42 1700 1000 192 12
+python scripts/window_capture.py screenshot --hwnd 123456 --pid 1234 --backend wgc --output OUTPUT_DIRECTORY/window.png --probe 42 1700 1000 192 12
 ```
 
 `--probe-json FILE` accepts `{token, rect: {x, y, width, height}, pixelRatio}`

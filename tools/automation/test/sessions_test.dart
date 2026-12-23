@@ -10,6 +10,7 @@ import 'package:flutter_ui_automation/src/flutter_connection.dart';
 import 'package:flutter_ui_automation/src/gateway.dart';
 import 'package:flutter_ui_automation/src/host.dart';
 import 'package:flutter_ui_automation/src/protocol.dart';
+import 'package:flutter_ui_automation/src/runtime.dart';
 import 'package:flutter_ui_automation/src/sessions.dart';
 import 'package:flutter_ui_automation/src/windows.dart';
 import 'package:flutter_ui_automation/src/unix_process.dart';
@@ -879,6 +880,163 @@ void main() {
       expect(host.commands.any((args) => args.contains('force-stop')), false);
     },
   );
+
+  group('output', () {
+    late AutomationRuntime runtime;
+    late Json attach;
+
+    setUp(() {
+      host.handle = (arguments) async {
+        if (arguments.last == 'get-state') return output('device');
+        if (arguments.contains('run-as')) {
+          return output('selected-device-token');
+        }
+        if (arguments.contains('pidof')) return output('123');
+        if (arguments.last == '/proc/123/stat') {
+          return output(
+            '123 (fixture) S ${List.filled(18, '0').join(' ')} old',
+          );
+        }
+        if (arguments.contains('build')) return output('built');
+        throw StateError('Unexpected command: $arguments');
+      };
+      runtime = AutomationRuntime(
+        host,
+        sessions.tools,
+        AppBridge({
+          'native': <String, Object?>{
+            'pid': 123,
+            'package': 'test.fixture',
+            'instanceToken': 'selected-device-token',
+          },
+        }),
+      );
+      attach = {
+        'action': 'attach',
+        'sessionId': 'app',
+        'platform': 'android',
+        'project': p.join(directory.path, 'project'),
+        'deviceId': 'selected-device',
+        'package': 'test.fixture',
+        'vmUri': 'ws://127.0.0.1:1234/original=/ws',
+      };
+    });
+    tearDown(() => runtime.close());
+
+    Future<Json> call(String name, Json arguments) async => (await runtime.call(
+      name,
+      arguments,
+      Cancellation(),
+    )).child('structuredContent');
+    Future<Json> job(String name, Json arguments) async {
+      final started = await call(name, {...arguments, 'job': true});
+      return call('automation_jobs', {
+        'action': 'wait',
+        'jobId': started.text('jobId'),
+        'waitSeconds': 10,
+      });
+    }
+
+    test('a session keeps its files in the chosen directory', () async {
+      final chosen = p.join(directory.path, 'chosen');
+      final opened = await call('automation_session', {
+        ...attach,
+        'output': chosen,
+      });
+      expect(opened['output'], p.join(chosen, 'app'));
+      expect(opened.containsKey('outputHint'), false);
+
+      // The capture itself fails without a real app; its attempt directory and
+      // job record still show where this session writes.
+      await job('automation_capture', {
+        'sessionId': 'app',
+        'label': 'shot',
+        'channels': ['app'],
+      });
+      final names = await Directory(
+        p.join(chosen, 'app'),
+      ).list().map((entry) => p.basename(entry.path)).toList();
+      expect(names, contains(startsWith('shot-')));
+      expect(names, contains('jobs'));
+      expect(await Directory(p.join(directory.path, 'jobs')).exists(), false);
+
+      final service = Directory(p.join(directory.path, 'sessions', 'app'));
+      expect(
+        await service.list().map((entry) => p.basename(entry.path)).toList(),
+        ['session.json'],
+      );
+
+      await expectLater(
+        call('automation_session', {
+          ...attach,
+          'output': p.join(directory.path, 'elsewhere'),
+        }),
+        throwsA(code('session_conflict')),
+      );
+      final stopped = await call('automation_session', {
+        'action': 'stop',
+        'sessionId': 'app',
+      });
+      expect(stopped['output'], p.join(chosen, 'app'));
+      expect(stopped['cleanupReminder'], cleanupReminder);
+    });
+
+    test('omitting it keeps the shared directory and says so', () async {
+      final opened = await call('automation_session', attach);
+      expect(opened['output'], p.join(directory.path, 'sessions', 'app'));
+      expect(opened['outputHint'], outputHint);
+    });
+
+    test('a relative path or a file is rejected before any command', () async {
+      final file = File(p.join(directory.path, 'file'));
+      await file.writeAsString('preserve');
+      for (final invalid in ['relative/output', file.path]) {
+        await expectLater(
+          call('automation_session', {...attach, 'output': invalid}),
+          throwsA(code('invalid_argument')),
+        );
+        final failed = await job('automation_build', {
+          'platform': 'android',
+          'output': invalid,
+        });
+        expect(failed['state'], 'failed');
+        expect(
+          await File(
+            p.join(directory.path, 'jobs', '${failed['jobId']}.json'),
+          ).exists(),
+          true,
+        );
+      }
+      expect(host.calls, 0);
+      expect(await file.readAsString(), 'preserve');
+      expect(await Directory(p.join(directory.path, 'leases')).exists(), false);
+    });
+
+    test('a build log and its job record follow it', () async {
+      final chosen = p.join(directory.path, 'chosen');
+      final arguments = <String, Object?>{
+        'platform': 'android',
+        'project': p.join(directory.path, 'project'),
+      };
+      final built = await job('automation_build', {
+        ...arguments,
+        'output': chosen,
+      });
+      final result = built.child('result').child('structuredContent');
+      expect(p.dirname(result.text('log')), chosen);
+      expect(result.containsKey('outputHint'), false);
+      expect(
+        await File(p.join(chosen, 'jobs', '${built['jobId']}.json')).exists(),
+        true,
+      );
+      final shared = await call('automation_build', {
+        ...arguments,
+        'job': false,
+      });
+      expect(p.dirname(shared.text('log')), directory.path);
+      expect(shared['outputHint'], outputHint);
+    });
+  });
 
   test(
     'failed metadata save releases its claim without publishing a live session',

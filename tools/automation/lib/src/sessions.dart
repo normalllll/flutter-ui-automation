@@ -124,6 +124,7 @@ class Session {
     required this.project,
     required this.entrypoint,
     required this.directory,
+    Directory? output,
     required this.lease,
     required this.owned,
     required this.connection,
@@ -135,10 +136,13 @@ class Session {
     this.unixIdentity,
     this.executable,
     this.launch,
-  });
+  }) : output = output ?? directory;
   final String id, project, entrypoint;
   final TargetPlatform platform;
-  final Directory directory, lease;
+
+  /// Session metadata stays in [directory], under the service root, where
+  /// recovery finds it by ID. Captures, recordings and logs go to [output].
+  final Directory directory, output, lease;
   final bool owned;
   final FlutterConnection connection;
   final AndroidDevice? android;
@@ -208,6 +212,7 @@ class Session {
     'generation': connection.generation,
     'opened': opened.toIso8601String(),
     'lease': lease.path,
+    'output': output.path,
     'supervisor': Platform.isWindows
         ? WindowsApi().identity(pid)?.toJson()
         : UnixIdentity.read(pid)?.toJson(),
@@ -364,7 +369,7 @@ class Sessions {
   Future<FlutterProcess> _flutter(
     List<String> args,
     String project,
-    Directory directory,
+    Directory output,
     Map<String, String> env,
     Cancellation cancellation,
   ) async {
@@ -376,7 +381,7 @@ class Sessions {
     );
     final resident = FlutterProcess(
       process,
-      File(p.join(directory.path, 'flutter-run.log')).openWrite(),
+      File(p.join(output.path, 'flutter-run.log')).openWrite(),
     );
     unawaited(
       resident.listen().catchError((Object e, StackTrace s) {
@@ -416,9 +421,12 @@ class Sessions {
         'Session IDs use 1..64 letters, digits, _ or -',
       );
     }
+    final requested = requestedOutput(args);
     if (active.containsKey(id)) {
       final existing = get(id);
-      if ((args['platform'] != null &&
+      if ((requested != null &&
+              !p.equals(p.join(requested.path, id), existing.output.path)) ||
+          (args['platform'] != null &&
               args['platform'] != existing.platform.name) ||
           (args['deviceId'] != null && args['deviceId'] != existing.deviceId) ||
           (args['package'] != null && args['package'] != existing.package) ||
@@ -532,6 +540,10 @@ class Sessions {
         : null;
     final directory = Directory(p.join(tools.artifacts, 'sessions', id));
     await directory.create(recursive: true);
+    final output = requested == null
+        ? directory
+        : Directory(p.join(requested.path, id));
+    await output.create(recursive: true);
     final leaseKey = sha256
         .convert(utf8.encode('$platform|${serial ?? project}|${package ?? id}'))
         .toString()
@@ -593,7 +605,7 @@ class Sessions {
         await launcher.launch(
           executable!,
           launchArguments,
-          File(p.join(directory.path, 'app.log')),
+          File(p.join(output.path, 'app.log')),
           cancellation,
         );
         // Attaching starts nothing: it gives the session the controller that
@@ -601,7 +613,7 @@ class Sessions {
         resident = await _flutter(
           launchAttachArguments(launcher.vmUri!, entrypoint),
           project,
-          directory,
+          output,
           {},
           cancellation,
         );
@@ -651,7 +663,7 @@ class Sessions {
           },
         );
         final vm = Completer<String>();
-        final log = File(p.join(directory.path, 'app.log')).openWrite();
+        final log = File(p.join(output.path, 'app.log')).openWrite();
         void observe(String line) {
           log.writeln(line);
           final match = RegExp(
@@ -694,7 +706,7 @@ class Sessions {
             entrypoint,
           ],
           project,
-          directory,
+          output,
           {},
           cancellation,
         );
@@ -736,7 +748,7 @@ class Sessions {
             if (renderer == 'skia') '--no-enable-impeller',
           ],
           project,
-          directory,
+          output,
           env,
           cancellation,
         );
@@ -805,6 +817,7 @@ class Sessions {
         project: project,
         entrypoint: entrypoint,
         directory: directory,
+        output: output,
         lease: lease,
         owned: !attach,
         connection: connection,
@@ -1128,6 +1141,8 @@ class Sessions {
       'appStopped': session.owned,
       'detached': !session.owned,
       'cleanupErrors': errors,
+      'output': session.output.path,
+      'cleanupReminder': cleanupReminder,
     };
   }
 
@@ -1349,6 +1364,8 @@ class Sessions {
       'appStopped': alive && own,
       'attachedAppPreserved': alive && !own,
       'cleanupErrors': errors,
+      'output': data.text('output', fallback: file.parent.path),
+      'cleanupReminder': cleanupReminder,
     };
     await writeJson(File(p.join(file.parent.path, 'recovered.json')), result);
     return result;

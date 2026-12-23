@@ -567,7 +567,7 @@ extension FixtureVerification on AutomationRuntime {
           ...probe,
           'token': (probe.integer('token') + 1) & 0xffffff,
         };
-        final path = p.join(session.directory.path, 'fence.png');
+        final path = p.join(session.output.path, 'fence.png');
         var accepted = false;
         Object? failure;
         final pending =
@@ -610,7 +610,7 @@ extension FixtureVerification on AutomationRuntime {
             ...released,
             'token': (released.integer('token') + 99) & 0xffffff,
           };
-          final invalid = p.join(session.directory.path, 'never-presented.png');
+          final invalid = p.join(session.output.path, 'never-presented.png');
           var rejected = false;
           try {
             await nativeScreenshot(
