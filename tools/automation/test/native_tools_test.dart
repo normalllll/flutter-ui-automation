@@ -84,7 +84,7 @@ void main() {
       'Release',
       'window_capture.exe',
     );
-    cmake = p.join(directory.path, 'cmake.exe');
+    cmake = p.join(directory.path, Platform.isWindows ? 'cmake.exe' : 'cmake');
     await File(cmake).writeAsString('');
     host = BuildHost()..handle = buildsTo;
     tools = toolchain({});
@@ -196,6 +196,13 @@ void main() {
   test('an unusable build directory is a build failure', () async {
     // A file where the build directory must be.
     await File(p.join(sources, 'build')).writeAsString('');
+    await expectLater(
+      tools.helper(host),
+      throwsA(code('native_tool_build_failed')),
+    );
+    // Without CMake the failure is found before the build, on another path.
+    final nowhere = p.join(directory.path, 'nowhere');
+    tools = toolchain({'PATH': nowhere, 'ProgramFiles(x86)': nowhere});
     await expectLater(
       tools.helper(host),
       throwsA(code('native_tool_build_failed')),

@@ -392,8 +392,12 @@ extension WindowCaptureTool on Toolchain {
       cmake = await findCmake(host, this, cancellation: cancellation);
     } on AutomationError catch (error) {
       if (error.code != 'missing_prerequisite') rethrow;
-      await Directory(tool.buildDirectory).create(recursive: true);
-      await File(tool.log).writeAsString('$error\n');
+      try {
+        await Directory(tool.buildDirectory).create(recursive: true);
+        await File(tool.log).writeAsString('$error\n');
+      } on FileSystemException {
+        // An unwritable log must not replace the failure being reported.
+      }
       throw AutomationError(
         'native_tool_build_failed',
         'window_capture must be compiled, but CMake was not found on PATH or in Visual Studio',
